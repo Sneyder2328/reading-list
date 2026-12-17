@@ -14,11 +14,13 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 
 export function LoginPage() {
-  const { isLoading, signInWithEmail, signUpWithEmail, user } = useAuth();
+  const { isLoading, resetPassword, signInWithEmail, signUpWithEmail, user } =
+    useAuth();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isEmailAuthLoading, setIsEmailAuthLoading] = useState(false);
+  const [isResettingPassword, setIsResettingPassword] = useState(false);
 
   if (!isLoading && user) {
     return <Navigate to="/dashboard" />;
@@ -78,6 +80,7 @@ export function LoginPage() {
                 className="w-full"
                 disabled={
                   isEmailAuthLoading ||
+                  isResettingPassword ||
                   email.length === 0 ||
                   password.length < 6
                 }
@@ -113,6 +116,43 @@ export function LoginPage() {
                     ? "Continue"
                     : "Create account"}
               </Button>
+
+              {mode === "signin" && (
+                <div className="flex justify-end">
+                  <button
+                    className="text-xs text-zinc-400 underline-offset-4 hover:text-zinc-200 hover:underline disabled:pointer-events-none disabled:opacity-50"
+                    disabled={isResettingPassword || isEmailAuthLoading}
+                    onClick={async () => {
+                      const trimmedEmail = email.trim();
+                      if (!trimmedEmail) {
+                        toast.error("Enter your email address first");
+                        return;
+                      }
+
+                      try {
+                        setIsResettingPassword(true);
+                        await resetPassword(trimmedEmail);
+                        toast.success(
+                          "Password reset email sent. Check your inbox.",
+                        );
+                      } catch (error) {
+                        toast.error(
+                          error instanceof Error
+                            ? error.message
+                            : "Failed to send password reset email",
+                        );
+                      } finally {
+                        setIsResettingPassword(false);
+                      }
+                    }}
+                    type="button"
+                  >
+                    {isResettingPassword
+                      ? "Sending reset email..."
+                      : "Forgot password?"}
+                  </button>
+                </div>
+              )}
 
               <p className="text-xs text-zinc-500">
                 Passwords must be at least 6 characters.

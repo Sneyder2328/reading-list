@@ -2,6 +2,7 @@ import type { AuthUser } from "@reading-list/firebase";
 import {
   getCurrentUser,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailPassword,
   signOut,
   signUpWithEmailPassword,
@@ -20,6 +21,7 @@ interface AuthContextValue {
   isLoading: boolean;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string) => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -47,6 +49,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
       },
       signUpWithEmail: async (email, password) => {
         await signUpWithEmailPassword(email, password);
+      },
+      resetPassword: async (email) => {
+        await sendPasswordResetEmail(email);
       },
       signOut: async () => {
         await signOut();

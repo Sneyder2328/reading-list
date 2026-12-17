@@ -30,7 +30,7 @@ function normalizeUrl(url: string): string {
   }
 }
 
-function getIconPath(isSaved: boolean): chrome.action.TabIconDetails["path"] {
+function getIconPath(isSaved: boolean): Record<string, string> {
   if (isSaved) {
     return {
       16: "icons/icon-saved-16.png",
@@ -106,7 +106,7 @@ async function ensureCacheReady(userId: string): Promise<void> {
 }
 
 async function checkIfUrlSaved(url?: string): Promise<boolean> {
-  if (!url || !url.startsWith("http")) {
+  if (!url?.startsWith("http")) {
     return false;
   }
 

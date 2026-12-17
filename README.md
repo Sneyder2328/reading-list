@@ -63,4 +63,3 @@ Cross-platform bookmark manager with:
 - Create a Firebase project and enable Google Auth + Firestore.
 - Add your Firebase credentials in `.env`.
 - Apply Firestore rules in `firebase/firestore.rules`.
-

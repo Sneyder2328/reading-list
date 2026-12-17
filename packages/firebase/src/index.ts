@@ -2,6 +2,7 @@ export { firebaseApp, firebaseAuth, firebaseDb } from "./app";
 export {
   getCurrentUser,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailPassword,
   signInWithGoogle,
   signOut,

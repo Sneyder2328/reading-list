@@ -118,14 +118,14 @@ reading-list/
 
 ```typescript
 interface Bookmark {
-  id: string
-  userId: string
-  url: string
-  title: string
-  favicon?: string
-  description?: string
-  createdAt: Date
-  archivedAt?: Date | null
+  id: string;
+  userId: string;
+  url: string;
+  title: string;
+  favicon?: string;
+  description?: string;
+  createdAt: Date;
+  archivedAt?: Date | null;
 }
 ```
 

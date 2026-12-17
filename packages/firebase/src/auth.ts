@@ -1,6 +1,7 @@
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged as firebaseOnAuthStateChanged,
+  sendPasswordResetEmail as firebaseSendPasswordResetEmail,
   signOut as firebaseSignOut,
   GoogleAuthProvider,
   signInWithEmailAndPassword,
@@ -55,6 +56,10 @@ export async function signUpWithEmailPassword(
   );
 
   return toAuthUser(credential.user);
+}
+
+export async function sendPasswordResetEmail(email: string): Promise<void> {
+  await firebaseSendPasswordResetEmail(firebaseAuth, email);
 }
 
 export function getCurrentUser(): AuthUser | null {
