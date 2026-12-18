@@ -15,6 +15,7 @@ export interface Bookmark {
   title: string;
   favicon?: string;
   description?: string;
+  tags?: string[];
   createdAt: Timestamp;
   archivedAt?: Timestamp | null;
 }
@@ -24,4 +25,19 @@ export interface CreateBookmarkInput {
   title: string;
   favicon?: string;
   description?: string;
+  tags?: string[];
+  createdAt?: number;
+  archivedAt?: number | null;
+}
+
+export interface ImportBookmarkItem extends CreateBookmarkInput {
+  chromeBookmarkId?: string;
+}
+
+export interface ImportBookmarksResult {
+  imported: number;
+  skippedDuplicates: number;
+  failed: number;
+  importedNormalizedUrls: string[];
+  importedChromeIds: string[];
 }

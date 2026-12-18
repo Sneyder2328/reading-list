@@ -141,15 +141,27 @@ export function Popup() {
               Open Reading List
             </button>
             {state?.user ? (
-              <button
-                className="rounded-md bg-zinc-800 px-3 py-1 text-xs text-zinc-100 hover:bg-zinc-700"
-                onClick={async () => {
-                  await sendMessage({ type: "OPEN_WEB_APP", path: "/logout" });
-                }}
-                type="button"
-              >
-                Sign Out
-              </button>
+              <>
+                <button
+                  className="rounded-md bg-zinc-800 px-3 py-1 text-xs text-zinc-100 hover:bg-zinc-700"
+                  onClick={() => {
+                    void chrome.runtime.openOptionsPage();
+                  }}
+                  type="button"
+                >
+                  Import from Chrome
+                </button>
+                <button
+                  className="rounded-md bg-zinc-800 px-3 py-1 text-xs text-zinc-100 hover:bg-zinc-700"
+                  onClick={async () => {
+                    await sendMessage({ type: "SIGN_OUT" });
+                    await loadState();
+                  }}
+                  type="button"
+                >
+                  Sign Out
+                </button>
+              </>
             ) : (
               <div className="flex w-full flex-col gap-2">
                 <div className="grid grid-cols-1 gap-2">

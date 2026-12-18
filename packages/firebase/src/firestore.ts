@@ -11,13 +11,47 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from "firebase/firestore";
 
 import { firebaseDb } from "./app";
-import type { Bookmark, CreateBookmarkInput } from "./types";
+import type {
+  Bookmark,
+  CreateBookmarkInput,
+  ImportBookmarkItem,
+  ImportBookmarksResult,
+} from "./types";
 import { normalizeBookmarkUrl } from "./url";
 
 const BOOKMARKS_COLLECTION = "bookmarks";
+const FIRESTORE_BATCH_LIMIT = 450;
+
+function normalizeTags(tags?: unknown): string[] | undefined {
+  if (!Array.isArray(tags)) {
+    return undefined;
+  }
+
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+
+  for (const rawTag of tags) {
+    if (typeof rawTag !== "string") {
+      continue;
+    }
+    const trimmed = rawTag.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    normalized.push(trimmed);
+  }
+
+  return normalized.length > 0 ? normalized : undefined;
+}
 
 function toBookmark(id: string, data: Record<string, unknown>): Bookmark {
   const createdAt =
@@ -31,8 +65,9 @@ function toBookmark(id: string, data: Record<string, unknown>): Bookmark {
     url: data.url as string,
     normalizedUrl: data.normalizedUrl as string,
     title: data.title as string,
-    favicon: data.favicon as string | undefined,
-    description: data.description as string | undefined,
+    favicon: (data.favicon as string | null | undefined) ?? undefined,
+    description: (data.description as string | null | undefined) ?? undefined,
+    tags: normalizeTags(data.tags),
     createdAt,
     archivedAt,
   };
@@ -126,6 +161,11 @@ export async function createBookmark(
   }
 
   const bookmarksRef = collection(firebaseDb, BOOKMARKS_COLLECTION);
+  const tags = normalizeTags(data.tags);
+  const createdAt =
+    typeof data.createdAt === "number" && Number.isFinite(data.createdAt)
+      ? Timestamp.fromMillis(data.createdAt)
+      : Timestamp.now();
   const bookmarkToCreate = {
     userId,
     url: data.url,
@@ -133,7 +173,8 @@ export async function createBookmark(
     title: data.title,
     favicon: data.favicon ?? null,
     description: data.description ?? null,
-    createdAt: Timestamp.now(),
+    tags: tags ?? [],
+    createdAt,
     archivedAt: null,
   };
   const createdBookmark = await addDoc(bookmarksRef, bookmarkToCreate);
@@ -142,6 +183,123 @@ export async function createBookmark(
     ...bookmarkToCreate,
     favicon: data.favicon,
     description: data.description,
+    tags,
+  };
+}
+
+export async function getAllBookmarks(userId: string): Promise<Bookmark[]> {
+  const bookmarksRef = collection(firebaseDb, BOOKMARKS_COLLECTION);
+  const bookmarksQuery = query(bookmarksRef, where("userId", "==", userId));
+  const snapshot = await getDocs(bookmarksQuery);
+  return snapshot.docs
+    .map((bookmarkDoc) => toBookmark(bookmarkDoc.id, bookmarkDoc.data()))
+    .sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+}
+
+export async function getAllUserNormalizedUrls(
+  userId: string,
+): Promise<string[]> {
+  const bookmarksRef = collection(firebaseDb, BOOKMARKS_COLLECTION);
+  const bookmarksQuery = query(bookmarksRef, where("userId", "==", userId));
+  const snapshot = await getDocs(bookmarksQuery);
+
+  return snapshot.docs.map((bookmarkDoc) => {
+    const data = bookmarkDoc.data();
+    if (typeof data.normalizedUrl === "string" && data.normalizedUrl) {
+      return data.normalizedUrl;
+    }
+    return normalizeBookmarkUrl(String(data.url ?? ""));
+  });
+}
+
+export async function importBookmarksBatch(
+  userId: string,
+  items: ImportBookmarkItem[],
+): Promise<ImportBookmarksResult> {
+  const existingUrls = new Set(await getAllUserNormalizedUrls(userId));
+  const toCreate: Array<{
+    item: ImportBookmarkItem;
+    normalizedUrl: string;
+    tags: string[];
+    createdAt: Timestamp;
+    archivedAt: Timestamp | null;
+  }> = [];
+
+  let skippedDuplicates = 0;
+
+  for (const item of items) {
+    const normalizedUrl = normalizeBookmarkUrl(item.url);
+    if (existingUrls.has(normalizedUrl)) {
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    existingUrls.add(normalizedUrl);
+    const createdAt =
+      typeof item.createdAt === "number" && Number.isFinite(item.createdAt)
+        ? Timestamp.fromMillis(item.createdAt)
+        : Timestamp.now();
+    const archivedAt =
+      typeof item.archivedAt === "number" && Number.isFinite(item.archivedAt)
+        ? Timestamp.fromMillis(item.archivedAt)
+        : null;
+
+    toCreate.push({
+      item,
+      normalizedUrl,
+      tags: normalizeTags(item.tags) ?? [],
+      createdAt,
+      archivedAt,
+    });
+  }
+
+  const bookmarksRef = collection(firebaseDb, BOOKMARKS_COLLECTION);
+  let imported = 0;
+  let failed = 0;
+  const importedNormalizedUrls: string[] = [];
+  const importedChromeIds: string[] = [];
+
+  for (let start = 0; start < toCreate.length; start += FIRESTORE_BATCH_LIMIT) {
+    const chunk = toCreate.slice(start, start + FIRESTORE_BATCH_LIMIT);
+    const batch = writeBatch(firebaseDb);
+
+    for (const entry of chunk) {
+      const bookmarkRef = doc(bookmarksRef);
+      batch.set(bookmarkRef, {
+        userId,
+        url: entry.item.url,
+        normalizedUrl: entry.normalizedUrl,
+        title: entry.item.title || entry.item.url,
+        favicon: entry.item.favicon ?? null,
+        description: entry.item.description ?? null,
+        tags: entry.tags,
+        createdAt: entry.createdAt,
+        archivedAt: entry.archivedAt,
+      });
+    }
+
+    try {
+      await batch.commit();
+      imported += chunk.length;
+      for (const entry of chunk) {
+        if (!entry.archivedAt) {
+          importedNormalizedUrls.push(entry.normalizedUrl);
+        }
+        if (entry.item.chromeBookmarkId) {
+          importedChromeIds.push(entry.item.chromeBookmarkId);
+        }
+      }
+    } catch {
+      failed += chunk.length;
+    }
+  }
+
+  return {
+    imported,
+    skippedDuplicates,
+    failed,
+    importedNormalizedUrls,
+    importedChromeIds,
   };
 }
 

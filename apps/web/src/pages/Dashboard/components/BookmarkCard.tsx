@@ -13,14 +13,18 @@ import {
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
+  selectedTag?: string | null;
   onArchive: (bookmarkId: string) => void;
   onDelete: (bookmarkId: string) => void;
+  onTagClick?: (tag: string) => void;
 }
 
 export function BookmarkCard({
   bookmark,
+  selectedTag,
   onArchive,
   onDelete,
+  onTagClick,
 }: BookmarkCardProps) {
   return (
     <Card className="group relative overflow-hidden transition-all hover:border-zinc-700 hover:shadow-md">
@@ -31,6 +35,27 @@ export function BookmarkCard({
         <CardDescription className="line-clamp-1 break-all text-xs">
           {bookmark.url}
         </CardDescription>
+        {bookmark.tags && bookmark.tags.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {bookmark.tags.map((tag) => {
+              const isSelected = selectedTag === tag;
+              return (
+                <button
+                  className={
+                    isSelected
+                      ? "rounded-full bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white transition-colors"
+                      : "rounded-full bg-blue-500/15 px-2 py-0.5 text-[11px] font-medium text-blue-300 transition-colors hover:bg-blue-500/25"
+                  }
+                  key={tag}
+                  onClick={() => onTagClick?.(tag)}
+                  type="button"
+                >
+                  #{tag}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </CardHeader>
       <CardContent>
         <div className="flex flex-wrap items-center gap-2">

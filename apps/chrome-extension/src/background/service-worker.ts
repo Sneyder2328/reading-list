@@ -5,9 +5,13 @@ import {
 } from "@/lib/auth";
 import {
   deleteBookmark,
+  getAllUserNormalizedUrls,
   getBookmarks,
   getRecentBookmarks,
+  type ImportBookmarkItem,
+  importBookmarksBatch,
   isUrlSaved,
+  normalizeBookmarkUrl,
   toggleBookmark,
 } from "@/lib/firebase";
 import "@/lib/env";
@@ -21,13 +25,7 @@ const savedUrlCache = new Set<string>();
 let cachedUserId: string | null = null;
 
 function normalizeUrl(url: string): string {
-  try {
-    const normalized = new URL(url);
-    normalized.hash = "";
-    return normalized.toString();
-  } catch {
-    return url;
-  }
+  return normalizeBookmarkUrl(url);
 }
 
 function getIconPath(isSaved: boolean): Record<string, string> {
@@ -262,6 +260,70 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         SAVED_URL_CACHE_USER_ID_KEY,
       ]);
       return { ok: true };
+    }
+
+    if (message.type === "GET_EXISTING_URLS") {
+      const user = await getStoredUser();
+      if (!user) {
+        return { ok: false, error: "Please sign in first" };
+      }
+
+      const urls = await getAllUserNormalizedUrls(user.uid);
+      return { ok: true, payload: urls };
+    }
+
+    if (message.type === "IMPORT_BOOKMARKS") {
+      const user = await getStoredUser();
+      if (!user) {
+        return { ok: false, error: "Please sign in first" };
+      }
+
+      const { items, deleteFromChrome } = message as {
+        items?: unknown;
+        deleteFromChrome?: unknown;
+      };
+
+      if (!Array.isArray(items)) {
+        return { ok: false, error: "Invalid bookmark items payload" };
+      }
+
+      const result = await importBookmarksBatch(
+        user.uid,
+        items as ImportBookmarkItem[],
+      );
+
+      if (result.importedNormalizedUrls.length > 0) {
+        await ensureCacheReady(user.uid);
+        for (const normalizedUrl of result.importedNormalizedUrls) {
+          savedUrlCache.add(normalizedUrl);
+        }
+        await persistCache(user.uid);
+      }
+
+      let deletedFromChrome = 0;
+      let chromeDeleteFailed = 0;
+
+      if (deleteFromChrome === true && result.importedChromeIds.length > 0) {
+        for (const chromeId of result.importedChromeIds) {
+          try {
+            await chrome.bookmarks.remove(chromeId);
+            deletedFromChrome += 1;
+          } catch {
+            chromeDeleteFailed += 1;
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        payload: {
+          imported: result.imported,
+          skippedDuplicates: result.skippedDuplicates,
+          failed: result.failed,
+          deletedFromChrome,
+          chromeDeleteFailed,
+        },
+      };
     }
 
     if (message.type === "OPEN_WEB_APP") {

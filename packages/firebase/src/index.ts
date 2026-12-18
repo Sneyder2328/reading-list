@@ -14,14 +14,23 @@ export {
   archiveBookmark,
   createBookmark,
   deleteBookmark,
+  getAllBookmarks,
+  getAllUserNormalizedUrls,
   getArchivedBookmarks,
   getBookmarkById,
   getBookmarks,
   getRecentBookmarks,
+  importBookmarksBatch,
   isUrlSaved,
   toggleBookmark,
   unarchiveBookmark,
 } from "./firestore";
 
-export type { AuthUser, Bookmark, CreateBookmarkInput } from "./types";
+export type {
+  AuthUser,
+  Bookmark,
+  CreateBookmarkInput,
+  ImportBookmarkItem,
+  ImportBookmarksResult,
+} from "./types";
 export { normalizeBookmarkUrl } from "./url";

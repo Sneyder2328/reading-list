@@ -84,6 +84,18 @@ export function ArchivePage() {
               <CardDescription className="line-clamp-1 break-all text-xs">
                 {bookmark.url}
               </CardDescription>
+              {bookmark.tags && bookmark.tags.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {bookmark.tags.map((tag) => (
+                    <span
+                      className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[11px] font-medium text-blue-300"
+                      key={tag}
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </CardHeader>
             <CardContent className="flex items-center gap-2">
               <Button

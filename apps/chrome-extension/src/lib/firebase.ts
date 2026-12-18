@@ -5,8 +5,13 @@ export {
   firebaseApp,
   firebaseAuth,
   firebaseDb,
+  getAllUserNormalizedUrls,
   getBookmarks,
   getRecentBookmarks,
+  type ImportBookmarkItem,
+  type ImportBookmarksResult,
+  importBookmarksBatch,
   isUrlSaved,
+  normalizeBookmarkUrl,
   toggleBookmark,
 } from "@reading-list/firebase";

@@ -1,4 +1,4 @@
-import type { Bookmark } from "@reading-list/firebase";
+import { type Bookmark, getAllBookmarks } from "@reading-list/firebase";
 import { EmptyState, LoadingSpinner } from "@reading-list/ui";
 import { Link } from "@tanstack/react-router";
 import {
@@ -6,10 +6,13 @@ import {
   ArrowDownUp,
   BookmarkX,
   Download,
+  FileDown,
+  FileUp,
   LogOut,
   Search,
+  Tag,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -18,6 +21,12 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useArchiveBookmark } from "@/hooks/useArchiveBookmark";
 import { useBookmarks } from "@/hooks/useBookmarks";
 import { useDeleteBookmark } from "@/hooks/useDeleteBookmark";
+import { useImportBookmarks } from "@/hooks/useImportBookmarks";
+import {
+  downloadBackupFile,
+  parseBookmarksImport,
+  serializeBookmarksExport,
+} from "@/lib/backup";
 import { BookmarkCard } from "@/pages/Dashboard/components";
 
 const SORT_PREFERENCE_KEY = "dashboard-sort-preference";
@@ -41,9 +50,13 @@ export function DashboardPage() {
   const { data, error, isLoading } = useBookmarks();
   const archiveMutation = useArchiveBookmark();
   const deleteMutation = useDeleteBookmark();
+  const importMutation = useImportBookmarks();
   const { signOut, user } = useAuth();
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const [installPromptEvent, setInstallPromptEvent] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>(() => {
@@ -51,18 +64,43 @@ export function DashboardPage() {
     return stored === "oldest" ? "oldest" : "newest";
   });
 
+  const availableTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const bookmark of data ?? []) {
+      for (const tag of bookmark.tags ?? []) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => {
+      if (b[1] !== a[1]) {
+        return b[1] - a[1];
+      }
+      return a[0].localeCompare(b[0]);
+    });
+  }, [data]);
+
+  const activeTag =
+    selectedTag && availableTags.some(([tag]) => tag === selectedTag)
+      ? selectedTag
+      : null;
+
   const filteredBookmarks = useMemo(() => {
     const query = searchQuery.toLowerCase().trim();
     const source = sortBookmarks(data ?? [], sortMode);
-    if (!query) {
-      return source;
-    }
-    return source.filter(
-      (bookmark) =>
+    return source.filter((bookmark) => {
+      if (activeTag && !(bookmark.tags ?? []).includes(activeTag)) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return (
         bookmark.title.toLowerCase().includes(query) ||
-        bookmark.url.toLowerCase().includes(query),
-    );
-  }, [data, searchQuery, sortMode]);
+        bookmark.url.toLowerCase().includes(query) ||
+        (bookmark.tags ?? []).some((tag) => tag.toLowerCase().includes(query))
+      );
+    });
+  }, [activeTag, data, searchQuery, sortMode]);
 
   useEffect(() => {
     const onBeforeInstallPrompt = (event: Event) => {
@@ -105,6 +143,76 @@ export function DashboardPage() {
     };
   }, []);
 
+  const handleExport = async () => {
+    if (!user) {
+      return;
+    }
+
+    try {
+      setIsExporting(true);
+      const allBookmarks = await getAllBookmarks(user.uid);
+      const backup = serializeBookmarksExport(allBookmarks);
+      downloadBackupFile(backup);
+      toast.success(
+        `Exported ${allBookmarks.length} ${
+          allBookmarks.length === 1 ? "bookmark" : "bookmarks"
+        }`,
+      );
+    } catch (exportError) {
+      toast.error(
+        exportError instanceof Error
+          ? exportError.message
+          : "Failed to export bookmarks",
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleImportFileChange = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+
+    try {
+      const rawText = await file.text();
+      const { items, skippedInvalid } = parseBookmarksImport(rawText);
+
+      if (items.length === 0) {
+        toast.info("No valid bookmarks found in the selected file");
+        return;
+      }
+
+      const result = await importMutation.mutateAsync(items);
+      const parts = [`Imported ${result.imported}`];
+      if (result.skippedDuplicates > 0) {
+        parts.push(`${result.skippedDuplicates} duplicates skipped`);
+      }
+      if (skippedInvalid > 0) {
+        parts.push(`${skippedInvalid} invalid skipped`);
+      }
+      if (result.failed > 0) {
+        parts.push(`${result.failed} failed`);
+      }
+
+      if (result.failed > 0) {
+        toast.warning(parts.join(" · "));
+      } else {
+        toast.success(parts.join(" · "));
+      }
+    } catch (importError) {
+      toast.error(
+        importError instanceof Error
+          ? importError.message
+          : "Failed to import backup file",
+      );
+    }
+  };
+
   return (
     <main className="mx-auto min-h-screen w-full max-w-5xl p-6">
       <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
@@ -114,7 +222,38 @@ export function DashboardPage() {
           </h1>
           <p className="text-sm text-zinc-400">{user?.email ?? "Signed in"}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(event) => {
+              void handleImportFileChange(event);
+            }}
+            ref={importInputRef}
+            type="file"
+          />
+          <Button
+            className="gap-2"
+            disabled={isExporting || !user}
+            onClick={() => {
+              void handleExport();
+            }}
+            variant="outline"
+          >
+            <FileDown className="h-4 w-4" />
+            {isExporting ? "Exporting..." : "Export"}
+          </Button>
+          <Button
+            className="gap-2"
+            disabled={importMutation.isPending || !user}
+            onClick={() => {
+              importInputRef.current?.click();
+            }}
+            variant="outline"
+          >
+            <FileUp className="h-4 w-4" />
+            {importMutation.isPending ? "Importing..." : "Import"}
+          </Button>
           {installPromptEvent ? (
             <Button
               className="gap-2"
@@ -157,7 +296,7 @@ export function DashboardPage() {
             onChange={(event) => {
               setSearchQuery(event.target.value);
             }}
-            placeholder="Search by title or URL..."
+            placeholder="Search by title, URL, or tag..."
             ref={searchInputRef}
             value={searchQuery}
           />
@@ -188,6 +327,45 @@ export function DashboardPage() {
         </div>
       </section>
 
+      {availableTags.length > 0 ? (
+        <section className="mb-6 flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-xs text-zinc-500">
+            <Tag className="h-3.5 w-3.5" />
+            Tags:
+          </span>
+          <button
+            className={
+              activeTag === null
+                ? "rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-950 transition-colors"
+                : "rounded-full bg-zinc-900 px-2.5 py-1 text-xs text-zinc-300 ring-1 ring-zinc-800 transition-colors hover:bg-zinc-800"
+            }
+            onClick={() => setSelectedTag(null)}
+            type="button"
+          >
+            All ({data?.length ?? 0})
+          </button>
+          {availableTags.map(([tag, count]) => {
+            const isSelected = activeTag === tag;
+            return (
+              <button
+                className={
+                  isSelected
+                    ? "rounded-full bg-blue-500 px-2.5 py-1 text-xs font-medium text-white transition-colors"
+                    : "rounded-full bg-zinc-900 px-2.5 py-1 text-xs text-zinc-300 ring-1 ring-zinc-800 transition-colors hover:bg-zinc-800"
+                }
+                key={tag}
+                onClick={() =>
+                  setSelectedTag((current) => (current === tag ? null : tag))
+                }
+                type="button"
+              >
+                #{tag} ({count})
+              </button>
+            );
+          })}
+        </section>
+      ) : null}
+
       {isLoading ? (
         <section className="grid gap-3">
           <LoadingSpinner label="Loading bookmarks..." />
@@ -213,8 +391,13 @@ export function DashboardPage() {
         <div className="py-12">
           <EmptyState
             description={
-              searchQuery
-                ? `No bookmarks found matching "${searchQuery}"`
+              searchQuery || activeTag
+                ? `No bookmarks found matching ${[
+                    searchQuery ? `"${searchQuery}"` : null,
+                    activeTag ? `#${activeTag}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" in ")}`
                 : "Save links from the extension and they will appear here."
             }
             icon={BookmarkX}
@@ -248,6 +431,10 @@ export function DashboardPage() {
                 toast.error("Failed to delete bookmark");
               }
             }}
+            onTagClick={(tag) => {
+              setSelectedTag((current) => (current === tag ? null : tag));
+            }}
+            selectedTag={activeTag}
           />
         ))}
       </section>
