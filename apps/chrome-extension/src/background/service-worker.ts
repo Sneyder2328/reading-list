@@ -34,6 +34,7 @@ function getIconPath(isSaved: boolean): Record<string, string> {
   if (isSaved) {
     return {
       16: "icons/icon-saved-16.png",
+      32: "icons/icon-saved-32.png",
       48: "icons/icon-saved-48.png",
       128: "icons/icon-saved-128.png",
     };
@@ -41,6 +42,7 @@ function getIconPath(isSaved: boolean): Record<string, string> {
 
   return {
     16: "icons/icon-unsaved-16.png",
+    32: "icons/icon-unsaved-32.png",
     48: "icons/icon-unsaved-48.png",
     128: "icons/icon-unsaved-128.png",
   };
