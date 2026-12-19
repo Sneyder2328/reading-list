@@ -30,6 +30,13 @@ export interface CreateBookmarkInput {
   archivedAt?: number | null;
 }
 
+export interface UpdateBookmarkInput {
+  url?: string;
+  title?: string;
+  description?: string | null;
+  tags?: string[];
+}
+
 export interface ImportBookmarkItem extends CreateBookmarkInput {
   chromeBookmarkId?: string;
 }

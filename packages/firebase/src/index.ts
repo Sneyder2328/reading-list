@@ -25,6 +25,7 @@ export {
   replaceAllBookmarks,
   toggleBookmark,
   unarchiveBookmark,
+  updateBookmark,
 } from "./firestore";
 
 export type {
@@ -34,5 +35,6 @@ export type {
   ImportBookmarkItem,
   ImportBookmarksResult,
   ReplaceBookmarksResult,
+  UpdateBookmarkInput,
 } from "./types";
 export { normalizeBookmarkUrl } from "./url";

@@ -11,7 +11,7 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <RouterProvider router={router} />
-        <Toaster richColors />
+        <Toaster position="bottom-right" richColors theme="dark" />
       </AuthProvider>
     </QueryClientProvider>
   );

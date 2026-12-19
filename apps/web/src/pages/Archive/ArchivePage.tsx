@@ -1,54 +1,395 @@
+import type { Bookmark } from "@reading-list/firebase";
 import { EmptyState, LoadingSpinner } from "@reading-list/ui";
-import { Link } from "@tanstack/react-router";
-import { ArchiveRestore, ArrowLeft, RotateCcw, Trash2 } from "lucide-react";
+import {
+  ArchiveRestore,
+  ArrowDownUp,
+  LayoutGrid,
+  List,
+  Search,
+  Tag,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
+import { AppHeader } from "@/components/AppHeader";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  type BookmarkFormValues,
+  BookmarkModal,
+} from "@/components/BookmarkModal";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useAuth } from "@/contexts/AuthContext";
+import { useArchiveBookmark } from "@/hooks/useArchiveBookmark";
 import { useArchivedBookmarks } from "@/hooks/useArchivedBookmarks";
+import { useBookmarks } from "@/hooks/useBookmarks";
 import { useDeleteBookmark } from "@/hooks/useDeleteBookmark";
 import { useUnarchiveBookmark } from "@/hooks/useUnarchiveBookmark";
+import { useUpdateBookmark } from "@/hooks/useUpdateBookmark";
+import { BookmarkCard } from "@/pages/Dashboard/components";
+import type { BookmarkViewMode } from "@/pages/Dashboard/components/BookmarkCard";
+
+const PAGE_SIZE = 30;
+const VIEW_MODE_PREFERENCE_KEY = "dashboard-view-mode";
+
+type SortMode = "newest" | "oldest";
+
+function sortArchivedBookmarks(
+  bookmarks: Bookmark[],
+  sortMode: SortMode,
+): Bookmark[] {
+  return [...bookmarks].sort((a, b) => {
+    const first = a.createdAt.toMillis();
+    const second = b.createdAt.toMillis();
+    return sortMode === "newest" ? second - first : first - second;
+  });
+}
 
 export function ArchivePage() {
   const { data, error, isLoading } = useArchivedBookmarks();
+  const { data: activeData } = useBookmarks();
   const unarchiveMutation = useUnarchiveBookmark();
+  const archiveMutation = useArchiveBookmark();
   const deleteMutation = useDeleteBookmark();
+  const updateMutation = useUpdateBookmark();
+  const { signOut, user } = useAuth();
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<SortMode>("newest");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null);
+  const [deletingBookmark, setDeletingBookmark] = useState<Bookmark | null>(
+    null,
+  );
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const [viewMode, setViewMode] = useState<BookmarkViewMode>(() => {
+    const stored = window.localStorage.getItem(VIEW_MODE_PREFERENCE_KEY);
+    return stored === "list" ? "list" : "grid";
+  });
+
+  const availableTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const bookmark of data ?? []) {
+      for (const tag of bookmark.tags ?? []) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => {
+      if (b[1] !== a[1]) {
+        return b[1] - a[1];
+      }
+      return a[0].localeCompare(b[0]);
+    });
+  }, [data]);
+
+  const allTagNames = useMemo(
+    () => availableTags.map(([tag]) => tag),
+    [availableTags],
+  );
+
+  const activeTag =
+    selectedTag && availableTags.some(([tag]) => tag === selectedTag)
+      ? selectedTag
+      : null;
+
+  const filteredBookmarks = useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
+    const source = sortArchivedBookmarks(data ?? [], sortMode);
+    return source.filter((bookmark) => {
+      if (activeTag && !(bookmark.tags ?? []).includes(activeTag)) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return (
+        bookmark.title.toLowerCase().includes(query) ||
+        bookmark.url.toLowerCase().includes(query) ||
+        (bookmark.tags ?? []).some((tag) => tag.toLowerCase().includes(query))
+      );
+    });
+  }, [activeTag, data, searchQuery, sortMode]);
+
+  const visibleBookmarks = useMemo(
+    () => filteredBookmarks.slice(0, visibleCount),
+    [filteredBookmarks, visibleCount],
+  );
+
+  const hasMore = visibleBookmarks.length < filteredBookmarks.length;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const activeElementTag = document.activeElement?.tagName.toLowerCase();
+      const isTyping =
+        activeElementTag === "input" ||
+        activeElementTag === "textarea" ||
+        document.activeElement?.getAttribute("contenteditable") === "true";
+
+      if (
+        event.key === "/" &&
+        !isTyping &&
+        !editingBookmark &&
+        !deletingBookmark
+      ) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+
+      const searchInput = searchInputRef.current;
+      if (
+        event.key === "Escape" &&
+        searchInput &&
+        document.activeElement === searchInput
+      ) {
+        if (searchQuery) {
+          setSearchQuery("");
+        } else {
+          searchInput.blur();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deletingBookmark, editingBookmark, searchQuery]);
+
+  const handleRestore = async (bookmark: Bookmark) => {
+    try {
+      await unarchiveMutation.mutateAsync(bookmark.id);
+      toast.success("Bookmark restored", {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void archiveMutation
+              .mutateAsync(bookmark.id)
+              .then(() => toast.success("Moved back to archive"))
+              .catch(() => toast.error("Failed to re-archive bookmark"));
+          },
+        },
+      });
+    } catch {
+      toast.error("Failed to restore bookmark");
+    }
+  };
+
+  const handleUpdateBookmark = async (values: BookmarkFormValues) => {
+    if (!editingBookmark) {
+      return;
+    }
+
+    try {
+      await updateMutation.mutateAsync({
+        bookmarkId: editingBookmark.id,
+        data: {
+          url: values.url,
+          title: values.title,
+          tags: values.tags,
+        },
+      });
+      toast.success("Bookmark updated");
+      setEditingBookmark(null);
+    } catch (saveError) {
+      toast.error(
+        saveError instanceof Error
+          ? saveError.message
+          : "Failed to update bookmark",
+      );
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingBookmark) {
+      return;
+    }
+
+    try {
+      await deleteMutation.mutateAsync(deletingBookmark.id);
+      toast.success("Bookmark deleted permanently");
+      setDeletingBookmark(null);
+    } catch {
+      toast.error("Failed to delete bookmark");
+    }
+  };
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-5xl p-6">
-      <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
-            Archive
-          </h1>
-          <p className="text-sm text-zinc-400">
-            Restore archived bookmarks anytime.
-          </p>
+    <main className="mx-auto min-h-screen w-full max-w-6xl p-4 sm:p-6">
+      <AppHeader
+        activeCount={activeData?.length}
+        activeTab="archive"
+        archivedCount={data?.length}
+        onSignOut={() => {
+          void signOut();
+        }}
+        userEmail={user?.email}
+      />
+
+      <section className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+          <Input
+            className="border-zinc-800 bg-zinc-900/60 pl-9 pr-14 focus-visible:ring-blue-500/50"
+            onChange={(event) => {
+              setSearchQuery(event.target.value);
+              setVisibleCount(PAGE_SIZE);
+            }}
+            placeholder="Search archive by title, URL, or tag..."
+            ref={searchInputRef}
+            value={searchQuery}
+          />
+          {searchQuery ? (
+            <button
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              onClick={() => {
+                setSearchQuery("");
+                setVisibleCount(PAGE_SIZE);
+              }}
+              type="button"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 sm:inline">
+              /
+            </kbd>
+          )}
         </div>
-        <Link
-          className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white"
-          to="/dashboard"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to dashboard
-        </Link>
-      </header>
+
+        <div className="flex items-center justify-between gap-2 sm:justify-end">
+          <div className="flex items-center gap-1 rounded-lg bg-zinc-900/60 p-1 ring-1 ring-zinc-800">
+            <Button
+              className="h-8 gap-1.5 rounded-md px-2.5 text-xs"
+              onClick={() => {
+                setSortMode("newest");
+                setVisibleCount(PAGE_SIZE);
+              }}
+              variant={sortMode === "newest" ? "secondary" : "ghost"}
+            >
+              <ArrowDownUp className="h-3 w-3 rotate-180" />
+              Newest
+            </Button>
+            <Button
+              className="h-8 gap-1.5 rounded-md px-2.5 text-xs"
+              onClick={() => {
+                setSortMode("oldest");
+                setVisibleCount(PAGE_SIZE);
+              }}
+              variant={sortMode === "oldest" ? "secondary" : "ghost"}
+            >
+              <ArrowDownUp className="h-3 w-3" />
+              Oldest
+            </Button>
+          </div>
+
+          <fieldset
+            aria-label="View mode"
+            className="flex items-center gap-1 rounded-lg border-0 bg-zinc-900/60 p-1 ring-1 ring-zinc-800"
+          >
+            <button
+              aria-label="Grid view"
+              aria-pressed={viewMode === "grid"}
+              className={
+                viewMode === "grid"
+                  ? "inline-flex h-8 w-8 items-center justify-center rounded-md bg-zinc-800 text-white"
+                  : "inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
+              }
+              onClick={() => {
+                setViewMode("grid");
+                window.localStorage.setItem(VIEW_MODE_PREFERENCE_KEY, "grid");
+              }}
+              title="Card view"
+              type="button"
+            >
+              <LayoutGrid className="h-4 w-4" />
+            </button>
+            <button
+              aria-label="List view"
+              aria-pressed={viewMode === "list"}
+              className={
+                viewMode === "list"
+                  ? "inline-flex h-8 w-8 items-center justify-center rounded-md bg-zinc-800 text-white"
+                  : "inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
+              }
+              onClick={() => {
+                setViewMode("list");
+                window.localStorage.setItem(VIEW_MODE_PREFERENCE_KEY, "list");
+              }}
+              title="Compact list view"
+              type="button"
+            >
+              <List className="h-4 w-4" />
+            </button>
+          </fieldset>
+        </div>
+      </section>
+
+      {availableTags.length > 0 ? (
+        <section className="mb-6 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 inline-flex items-center gap-1 text-xs text-zinc-500">
+            <Tag className="h-3.5 w-3.5" />
+            Tags:
+          </span>
+          <button
+            className={
+              activeTag === null
+                ? "rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-950 transition-colors"
+                : "rounded-full bg-zinc-900 px-2.5 py-1 text-xs text-zinc-300 ring-1 ring-zinc-800 transition-colors hover:bg-zinc-800"
+            }
+            onClick={() => {
+              setSelectedTag(null);
+              setVisibleCount(PAGE_SIZE);
+            }}
+            type="button"
+          >
+            All ({data?.length ?? 0})
+          </button>
+          {availableTags.map(([tag, count]) => {
+            const isSelected = activeTag === tag;
+            return (
+              <button
+                className={
+                  isSelected
+                    ? "rounded-full bg-blue-500 px-2.5 py-1 text-xs font-medium text-white transition-colors"
+                    : "rounded-full bg-zinc-900 px-2.5 py-1 text-xs text-zinc-300 ring-1 ring-zinc-800 transition-colors hover:bg-zinc-800"
+                }
+                key={tag}
+                onClick={() => {
+                  setSelectedTag((current) => (current === tag ? null : tag));
+                  setVisibleCount(PAGE_SIZE);
+                }}
+                type="button"
+              >
+                #{tag} ({count})
+              </button>
+            );
+          })}
+        </section>
+      ) : null}
 
       {isLoading ? (
-        <section className="grid gap-3">
+        <section className="space-y-4">
           <LoadingSpinner label="Loading archive..." />
-          {Array.from({ length: 3 }).map((_, index) => (
-            <div
-              className="h-28 animate-pulse rounded-xl border border-zinc-800 bg-zinc-900/50"
-              key={`archived-skeleton-${index}`}
-            />
-          ))}
+          <div
+            className={
+              viewMode === "list"
+                ? "space-y-2.5"
+                : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+            }
+          >
+            {Array.from({ length: 6 }).map((_, index) => (
+              <div
+                className={
+                  viewMode === "list"
+                    ? "h-14 animate-pulse rounded-xl border border-zinc-800 bg-zinc-900/50"
+                    : "h-40 animate-pulse rounded-xl border border-zinc-800 bg-zinc-900/50"
+                }
+                key={`archived-skeleton-${index}`}
+              />
+            ))}
+          </div>
         </section>
       ) : null}
 
@@ -61,82 +402,99 @@ export function ArchivePage() {
         </section>
       ) : null}
 
-      {!isLoading && !error && (data?.length ?? 0) === 0 ? (
+      {!isLoading && !error && filteredBookmarks.length === 0 ? (
         <div className="py-12">
           <EmptyState
-            description="Archived bookmarks will appear here."
+            description={
+              searchQuery || activeTag
+                ? `No archived bookmarks matching ${[
+                    searchQuery ? `"${searchQuery}"` : null,
+                    activeTag ? `#${activeTag}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" in ")}`
+                : "Archived bookmarks will appear here."
+            }
             icon={ArchiveRestore}
-            title="Archive is empty"
+            title="No archived bookmarks"
           />
         </div>
       ) : null}
 
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {(data ?? []).map((bookmark) => (
-          <Card
-            className="group relative overflow-hidden transition-all hover:border-zinc-700 hover:shadow-md"
-            key={bookmark.id}
+      {!isLoading && !error && visibleBookmarks.length > 0 ? (
+        <>
+          <section
+            className={
+              viewMode === "list"
+                ? "space-y-2"
+                : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+            }
           >
-            <CardHeader>
-              <CardTitle className="line-clamp-1 text-base leading-tight">
-                {bookmark.title}
-              </CardTitle>
-              <CardDescription className="line-clamp-1 break-all text-xs">
-                {bookmark.url}
-              </CardDescription>
-              {bookmark.tags && bookmark.tags.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {bookmark.tags.map((tag) => (
-                    <span
-                      className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[11px] font-medium text-blue-300"
-                      key={tag}
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-            </CardHeader>
-            <CardContent className="flex items-center gap-2">
-              <Button
-                className="h-8 gap-1.5 px-3 text-xs"
-                onClick={async () => {
-                  try {
-                    await unarchiveMutation.mutateAsync(bookmark.id);
-                    toast.success("Bookmark restored");
-                  } catch {
-                    toast.error("Failed to restore bookmark");
-                  }
+            {visibleBookmarks.map((bookmark) => (
+              <BookmarkCard
+                bookmark={bookmark}
+                key={bookmark.id}
+                onDelete={(target) => setDeletingBookmark(target)}
+                onEdit={(target) => setEditingBookmark(target)}
+                onPrimaryAction={(target) => {
+                  void handleRestore(target);
                 }}
+                onTagClick={(tag) => {
+                  setSelectedTag((current) => (current === tag ? null : tag));
+                  setVisibleCount(PAGE_SIZE);
+                }}
+                primaryAction="restore"
+                selectedTag={activeTag}
+                viewMode={viewMode}
+              />
+            ))}
+          </section>
+
+          <footer className="mt-8 flex flex-col items-center gap-3 pb-4">
+            <p className="text-xs text-zinc-500">
+              Showing {visibleBookmarks.length} of {filteredBookmarks.length}{" "}
+              archived bookmarks
+            </p>
+            {hasMore ? (
+              <Button
+                onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
                 variant="secondary"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Restore
+                Load more (
+                {Math.min(
+                  PAGE_SIZE,
+                  filteredBookmarks.length - visibleBookmarks.length,
+                )}
+                )
               </Button>
-              <div className="flex-1" />
-              <Button
-                className="h-8 w-8 px-0 text-red-400 hover:bg-red-500/10 hover:text-red-300"
-                onClick={async () => {
-                  if (!window.confirm("Permanently delete this bookmark?")) {
-                    return;
-                  }
+            ) : null}
+          </footer>
+        </>
+      ) : null}
 
-                  try {
-                    await deleteMutation.mutateAsync(bookmark.id);
-                    toast.success("Bookmark deleted");
-                  } catch {
-                    toast.error("Failed to delete bookmark");
-                  }
-                }}
-                title="Delete permanently"
-                variant="ghost"
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            </CardContent>
-          </Card>
-        ))}
-      </section>
+      <BookmarkModal
+        availableTags={allTagNames}
+        initialBookmark={editingBookmark}
+        isSubmitting={updateMutation.isPending}
+        mode="edit"
+        onClose={() => setEditingBookmark(null)}
+        onSubmit={handleUpdateBookmark}
+        open={editingBookmark !== null}
+      />
+
+      <ConfirmDialog
+        confirmLabel="Delete permanently"
+        description={
+          deletingBookmark
+            ? `Permanently delete "${deletingBookmark.title}"? This action cannot be undone.`
+            : ""
+        }
+        isConfirming={deleteMutation.isPending}
+        onCancel={() => setDeletingBookmark(null)}
+        onConfirm={handleConfirmDelete}
+        open={deletingBookmark !== null}
+        title="Delete archived bookmark?"
+      />
     </main>
   );
 }

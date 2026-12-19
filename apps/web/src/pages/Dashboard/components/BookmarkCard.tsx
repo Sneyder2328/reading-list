@@ -1,51 +1,241 @@
 import type { Bookmark } from "@reading-list/firebase";
-import { Archive, Copy, ExternalLink, Trash2 } from "lucide-react";
+import {
+  Archive,
+  Copy,
+  ExternalLink,
+  Globe,
+  Pencil,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  formatRelativeDate,
+  getBookmarkDomain,
+  getFaviconUrl,
+} from "@/lib/bookmarkDisplay";
+import { cn } from "@/lib/utils";
+
+export type BookmarkViewMode = "grid" | "list";
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
+  viewMode?: BookmarkViewMode;
   selectedTag?: string | null;
-  onArchive: (bookmarkId: string) => void;
-  onDelete: (bookmarkId: string) => void;
+  primaryAction?: "archive" | "restore";
+  onPrimaryAction: (bookmark: Bookmark) => void;
+  onEdit?: (bookmark: Bookmark) => void;
+  onDelete: (bookmark: Bookmark) => void;
   onTagClick?: (tag: string) => void;
+}
+
+function BookmarkFavicon({
+  url,
+  storedFavicon,
+}: {
+  url: string;
+  storedFavicon?: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const faviconUrl = getFaviconUrl(url, storedFavicon);
+
+  if (!faviconUrl || failed) {
+    return (
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-zinc-800 text-zinc-400">
+        <Globe className="h-3 w-3" />
+      </span>
+    );
+  }
+
+  return (
+    <img
+      alt=""
+      className="h-4 w-4 shrink-0 rounded-sm bg-zinc-800/80 object-contain"
+      loading="lazy"
+      onError={() => setFailed(true)}
+      src={faviconUrl}
+    />
+  );
 }
 
 export function BookmarkCard({
   bookmark,
+  viewMode = "grid",
   selectedTag,
-  onArchive,
+  primaryAction = "archive",
+  onPrimaryAction,
+  onEdit,
   onDelete,
   onTagClick,
 }: BookmarkCardProps) {
+  const domain = getBookmarkDomain(bookmark.url);
+  const dateLabel = formatRelativeDate(
+    primaryAction === "restore" && bookmark.archivedAt
+      ? bookmark.archivedAt
+      : bookmark.createdAt,
+  );
+
+  const handleCopy = () => {
+    void navigator.clipboard.writeText(bookmark.url);
+    toast.success("URL copied to clipboard");
+  };
+
+  if (viewMode === "list") {
+    return (
+      <article className="group flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-3.5 py-2.5 transition-all hover:border-zinc-700 hover:bg-zinc-900">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <BookmarkFavicon
+            storedFavicon={bookmark.favicon}
+            url={bookmark.url}
+          />
+          <div className="min-w-0 flex-1">
+            <a
+              className="group/link inline-flex max-w-full items-center gap-1.5 text-sm font-medium text-zinc-100 transition-colors hover:text-blue-300"
+              href={bookmark.url}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              <span className="truncate">{bookmark.title}</span>
+              <ExternalLink className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover/link:opacity-70" />
+            </a>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+              <span className="truncate">{domain}</span>
+              {dateLabel ? (
+                <>
+                  <span>·</span>
+                  <span className="shrink-0">{dateLabel}</span>
+                </>
+              ) : null}
+              {bookmark.tags && bookmark.tags.length > 0 ? (
+                <span className="flex flex-wrap items-center gap-1">
+                  {bookmark.tags.map((tag) => {
+                    const isSelected = selectedTag === tag;
+                    return (
+                      <button
+                        className={cn(
+                          "rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors",
+                          isSelected
+                            ? "bg-blue-500 text-white"
+                            : "bg-blue-500/15 text-blue-300 hover:bg-blue-500/25",
+                        )}
+                        key={tag}
+                        onClick={() => onTagClick?.(tag)}
+                        type="button"
+                      >
+                        #{tag}
+                      </button>
+                    );
+                  })}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+            onClick={() => onPrimaryAction(bookmark)}
+            title={
+              primaryAction === "archive"
+                ? "Archive bookmark"
+                : "Restore bookmark"
+            }
+            type="button"
+          >
+            {primaryAction === "archive" ? (
+              <>
+                <Archive className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Archive</span>
+              </>
+            ) : (
+              <>
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Restore</span>
+              </>
+            )}
+          </button>
+
+          <button
+            aria-label="Copy URL"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+            onClick={handleCopy}
+            title="Copy URL"
+            type="button"
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </button>
+
+          {onEdit ? (
+            <button
+              aria-label="Edit bookmark"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+              onClick={() => onEdit(bookmark)}
+              title="Edit bookmark"
+              type="button"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+
+          <button
+            aria-label="Delete bookmark"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-red-500/10 hover:text-red-400"
+            onClick={() => onDelete(bookmark)}
+            title="Delete permanently"
+            type="button"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </article>
+    );
+  }
+
   return (
-    <Card className="group relative overflow-hidden transition-all hover:border-zinc-700 hover:shadow-md">
-      <CardHeader>
-        <CardTitle className="line-clamp-1 text-base leading-tight">
-          {bookmark.title}
-        </CardTitle>
-        <CardDescription className="line-clamp-1 break-all text-xs">
-          {bookmark.url}
-        </CardDescription>
+    <Card className="group flex flex-col justify-between overflow-hidden transition-all hover:border-zinc-700 hover:bg-zinc-900 hover:shadow-lg hover:shadow-black/20">
+      <div className="space-y-3 p-4">
+        <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
+          <div className="flex min-w-0 items-center gap-2">
+            <BookmarkFavicon
+              storedFavicon={bookmark.favicon}
+              url={bookmark.url}
+            />
+            <span className="truncate font-medium text-zinc-400">{domain}</span>
+          </div>
+          {dateLabel ? (
+            <span className="shrink-0 text-[11px] text-zinc-500">
+              {dateLabel}
+            </span>
+          ) : null}
+        </div>
+
+        <a
+          className="group/link block"
+          href={bookmark.url}
+          rel="noopener noreferrer"
+          target="_blank"
+        >
+          <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-zinc-100 transition-colors group-hover/link:text-blue-300">
+            {bookmark.title}
+          </h3>
+        </a>
+
         {bookmark.tags && bookmark.tags.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5 pt-1">
+          <div className="flex flex-wrap gap-1.5">
             {bookmark.tags.map((tag) => {
               const isSelected = selectedTag === tag;
               return (
                 <button
-                  className={
+                  className={cn(
+                    "rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors",
                     isSelected
-                      ? "rounded-full bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white transition-colors"
-                      : "rounded-full bg-blue-500/15 px-2 py-0.5 text-[11px] font-medium text-blue-300 transition-colors hover:bg-blue-500/25"
-                  }
+                      ? "bg-blue-500 text-white"
+                      : "bg-blue-500/15 text-blue-300 hover:bg-blue-500/25",
+                  )}
                   key={tag}
                   onClick={() => onTagClick?.(tag)}
                   type="button"
@@ -56,49 +246,79 @@ export function BookmarkCard({
             })}
           </div>
         ) : null}
-      </CardHeader>
-      <CardContent>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            className="h-8 gap-1.5 px-3 text-xs"
-            onClick={() => {
-              window.open(bookmark.url, "_blank", "noopener,noreferrer");
-            }}
-            variant="secondary"
+      </div>
+
+      <div className="flex items-center justify-between gap-1 border-t border-zinc-800/80 bg-zinc-950/30 px-3 py-2">
+        <div className="flex items-center gap-1">
+          <button
+            className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white"
+            onClick={() => onPrimaryAction(bookmark)}
+            title={
+              primaryAction === "archive"
+                ? "Archive bookmark"
+                : "Restore bookmark"
+            }
+            type="button"
           >
-            <ExternalLink className="h-3.5 w-3.5" />
-            Open
-          </Button>
-          <Button
-            className="h-8 gap-1.5 px-3 text-xs"
-            onClick={() => onArchive(bookmark.id)}
-            variant="outline"
-          >
-            <Archive className="h-3.5 w-3.5" />
-            Archive
-          </Button>
-          <Button
-            className="h-8 gap-1.5 px-3 text-xs"
-            onClick={() => {
-              navigator.clipboard.writeText(bookmark.url);
-              toast.success("URL copied to clipboard");
-            }}
-            variant="ghost"
+            {primaryAction === "archive" ? (
+              <>
+                <Archive className="h-3.5 w-3.5" />
+                <span>Archive</span>
+              </>
+            ) : (
+              <>
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Restore</span>
+              </>
+            )}
+          </button>
+
+          <button
+            aria-label="Copy URL"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+            onClick={handleCopy}
+            title="Copy URL"
+            type="button"
           >
             <Copy className="h-3.5 w-3.5" />
-            Copy
-          </Button>
-          <div className="flex-1" />
-          <Button
-            className="h-8 w-8 px-0 text-red-400 hover:bg-red-500/10 hover:text-red-300"
-            onClick={() => onDelete(bookmark.id)}
-            title="Delete bookmark"
-            variant="ghost"
-          >
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          </button>
+
+          {onEdit ? (
+            <button
+              aria-label="Edit bookmark"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+              onClick={() => onEdit(bookmark)}
+              title="Edit bookmark"
+              type="button"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
         </div>
-      </CardContent>
+
+        <div className="flex items-center gap-1">
+          <a
+            aria-label="Open link in new tab"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-100"
+            href={bookmark.url}
+            rel="noopener noreferrer"
+            target="_blank"
+            title="Open in new tab"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+
+          <button
+            aria-label="Delete bookmark"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-red-500/10 hover:text-red-400"
+            onClick={() => onDelete(bookmark)}
+            title="Delete permanently"
+            type="button"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
     </Card>
   );
 }

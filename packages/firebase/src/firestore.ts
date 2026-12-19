@@ -21,6 +21,7 @@ import type {
   ImportBookmarkItem,
   ImportBookmarksResult,
   ReplaceBookmarksResult,
+  UpdateBookmarkInput,
 } from "./types";
 import { normalizeBookmarkUrl } from "./url";
 
@@ -367,6 +368,43 @@ export async function unarchiveBookmark(bookmarkId: string): Promise<void> {
   await updateDoc(bookmarkRef, {
     archivedAt: null,
   });
+}
+
+export async function updateBookmark(
+  bookmarkId: string,
+  data: UpdateBookmarkInput,
+): Promise<void> {
+  const bookmarkRef = doc(firebaseDb, BOOKMARKS_COLLECTION, bookmarkId);
+  const updates: Record<string, unknown> = {};
+
+  if (typeof data.url === "string") {
+    const trimmedUrl = data.url.trim();
+    if (trimmedUrl) {
+      updates.url = trimmedUrl;
+      updates.normalizedUrl = normalizeBookmarkUrl(trimmedUrl);
+    }
+  }
+
+  if (typeof data.title === "string") {
+    const trimmedTitle = data.title.trim();
+    if (trimmedTitle) {
+      updates.title = trimmedTitle;
+    }
+  }
+
+  if (data.description !== undefined) {
+    updates.description = data.description?.trim() || null;
+  }
+
+  if (data.tags !== undefined) {
+    updates.tags = normalizeTags(data.tags) ?? [];
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return;
+  }
+
+  await updateDoc(bookmarkRef, updates);
 }
 
 export async function deleteBookmark(bookmarkId: string): Promise<void> {

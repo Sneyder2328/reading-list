@@ -46,6 +46,21 @@ function toDateLabel(bookmark: Bookmark): string {
   return "Unknown date";
 }
 
+const QUICK_TAGS = [
+  "Web",
+  "Backend",
+  "AI",
+  "Finance",
+  "Tools",
+  "Courses",
+  "Android",
+  "Books",
+  "Movies",
+  "Languages",
+  "Productivity",
+  "Misc",
+] as const;
+
 export function Popup() {
   const [state, setState] = useState<PopupState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,6 +68,8 @@ export function Popup() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
 
   const items = useMemo<BookmarkItemData[]>(
     () =>
@@ -120,16 +137,71 @@ export function Popup() {
               {state?.isSaved ? "Saved" : "Not saved"}
             </span>
           </p>
+
+          {state?.user && !state.isSaved ? (
+            <div className="mt-3 space-y-1.5">
+              <p className="text-[11px] text-zinc-400">Tags (optional):</p>
+              <div className="flex flex-wrap gap-1">
+                {QUICK_TAGS.map((tag) => {
+                  const selected = selectedTags.includes(tag);
+                  return (
+                    <button
+                      className={
+                        selected
+                          ? "rounded-full bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white transition-colors"
+                          : "rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300 transition-colors hover:bg-zinc-700"
+                      }
+                      key={tag}
+                      onClick={() => {
+                        setSelectedTags((current) =>
+                          current.includes(tag)
+                            ? current.filter((item) => item !== tag)
+                            : [...current, tag],
+                        );
+                      }}
+                      type="button"
+                    >
+                      #{tag}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
           <div className="mt-3 flex flex-wrap gap-2">
             <button
-              className="rounded-md bg-blue-500 px-3 py-1 text-xs font-medium text-white hover:bg-blue-400"
+              className="rounded-md bg-blue-500 px-3 py-1 text-xs font-medium text-white hover:bg-blue-400 disabled:opacity-60"
+              disabled={saving || !state?.user}
               onClick={async () => {
-                await sendMessage({ type: "TOGGLE_CURRENT_TAB" });
-                await loadState();
+                try {
+                  setSaving(true);
+                  setError(null);
+                  await sendMessage({
+                    type: "TOGGLE_CURRENT_TAB",
+                    tags: selectedTags,
+                  });
+                  setSelectedTags([]);
+                  await loadState();
+                } catch (saveError) {
+                  setError(
+                    saveError instanceof Error
+                      ? saveError.message
+                      : "Failed to update bookmark",
+                  );
+                } finally {
+                  setSaving(false);
+                }
               }}
               type="button"
             >
-              Toggle Save
+              {saving
+                ? "Updating..."
+                : state?.isSaved
+                  ? "Remove Bookmark"
+                  : selectedTags.length > 0
+                    ? `Save (${selectedTags.map((t) => `#${t}`).join(" ")})`
+                    : "Save Bookmark"}
             </button>
             <button
               className="rounded-md bg-zinc-800 px-3 py-1 text-xs text-zinc-100 hover:bg-zinc-700"

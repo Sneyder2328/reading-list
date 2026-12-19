@@ -135,7 +135,7 @@ async function updateIconForTab(tabId: number, url?: string): Promise<void> {
   await updateIcon(tabId, isSaved);
 }
 
-async function toggleCurrentTabBookmark(tab: chrome.tabs.Tab) {
+async function toggleCurrentTabBookmark(tab: chrome.tabs.Tab, tags?: string[]) {
   if (!tab.id || !tab.url) {
     return { ok: false, error: "No active tab URL available" } as const;
   }
@@ -148,6 +148,7 @@ async function toggleCurrentTabBookmark(tab: chrome.tabs.Tab) {
   const result = await toggleBookmark(user.uid, tab.url, {
     title: tab.title ?? tab.url,
     favicon: tab.favIconUrl,
+    tags,
   });
   const normalizedUrl = normalizeUrl(tab.url);
 
@@ -224,7 +225,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (!tab) {
         return { ok: false, error: "No active tab found" };
       }
-      return toggleCurrentTabBookmark(tab);
+      const rawTags = (message as { tags?: unknown }).tags;
+      const tags = Array.isArray(rawTags)
+        ? rawTags.filter((tag): tag is string => typeof tag === "string")
+        : undefined;
+      return toggleCurrentTabBookmark(tab, tags);
     }
 
     if (message.type === "DELETE_BOOKMARK") {

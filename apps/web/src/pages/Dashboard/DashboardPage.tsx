@@ -4,40 +4,49 @@ import {
   type ImportBookmarkItem,
 } from "@reading-list/firebase";
 import { EmptyState, LoadingSpinner } from "@reading-list/ui";
-import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
-  Archive,
   ArrowDownUp,
   BookmarkX,
-  Download,
-  FileDown,
-  FileUp,
-  LogOut,
+  LayoutGrid,
+  List,
   Search,
   Tag,
+  X,
 } from "lucide-react";
 import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { AppHeader } from "@/components/AppHeader";
+import {
+  type BookmarkFormValues,
+  BookmarkModal,
+} from "@/components/BookmarkModal";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { useArchiveBookmark } from "@/hooks/useArchiveBookmark";
+import { useArchivedBookmarks } from "@/hooks/useArchivedBookmarks";
 import { useBookmarks } from "@/hooks/useBookmarks";
+import { useCreateBookmark } from "@/hooks/useCreateBookmark";
 import { useDeleteBookmark } from "@/hooks/useDeleteBookmark";
 import {
   type ImportMode,
   useImportBookmarks,
 } from "@/hooks/useImportBookmarks";
+import { useUnarchiveBookmark } from "@/hooks/useUnarchiveBookmark";
+import { useUpdateBookmark } from "@/hooks/useUpdateBookmark";
 import {
   downloadBackupFile,
   parseBookmarksImport,
   serializeBookmarksExport,
 } from "@/lib/backup";
 import { BookmarkCard } from "@/pages/Dashboard/components";
+import type { BookmarkViewMode } from "@/pages/Dashboard/components/BookmarkCard";
 
 const SORT_PREFERENCE_KEY = "dashboard-sort-preference";
+const VIEW_MODE_PREFERENCE_KEY = "dashboard-view-mode";
 
 type SortMode = "newest" | "oldest";
 
@@ -64,10 +73,15 @@ function sortBookmarks(bookmarks: Bookmark[], sortMode: SortMode): Bookmark[] {
 
 export function DashboardPage() {
   const { data, error, isLoading } = useBookmarks();
+  const { data: archivedData } = useArchivedBookmarks();
   const archiveMutation = useArchiveBookmark();
+  const unarchiveMutation = useUnarchiveBookmark();
   const deleteMutation = useDeleteBookmark();
+  const createMutation = useCreateBookmark();
+  const updateMutation = useUpdateBookmark();
   const importMutation = useImportBookmarks();
   const { signOut, user } = useAuth();
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
@@ -76,13 +90,25 @@ export function DashboardPage() {
   const [activeImportMode, setActiveImportMode] = useState<ImportMode | null>(
     null,
   );
+  const [modalMode, setModalMode] = useState<"create" | "edit" | null>(null);
+  const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null);
+  const [deletingBookmark, setDeletingBookmark] = useState<Bookmark | null>(
+    null,
+  );
+
   const searchInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [installPromptEvent, setInstallPromptEvent] =
     useState<BeforeInstallPromptEvent | null>(null);
+
   const [sortMode, setSortMode] = useState<SortMode>(() => {
     const stored = window.localStorage.getItem(SORT_PREFERENCE_KEY);
     return stored === "oldest" ? "oldest" : "newest";
+  });
+
+  const [viewMode, setViewMode] = useState<BookmarkViewMode>(() => {
+    const stored = window.localStorage.getItem(VIEW_MODE_PREFERENCE_KEY);
+    return stored === "list" ? "list" : "grid";
   });
 
   const availableTags = useMemo(() => {
@@ -99,6 +125,11 @@ export function DashboardPage() {
       return a[0].localeCompare(b[0]);
     });
   }, [data]);
+
+  const allTagNames = useMemo(
+    () => availableTags.map(([tag]) => tag),
+    [availableTags],
+  );
 
   const activeTag =
     selectedTag && availableTags.some(([tag]) => tag === selectedTag)
@@ -143,9 +174,30 @@ export function DashboardPage() {
         activeElementTag === "textarea" ||
         document.activeElement?.getAttribute("contenteditable") === "true";
 
-      if (event.key === "/" && !isTyping) {
+      if (
+        event.key === "/" &&
+        !isTyping &&
+        !modalMode &&
+        !deletingBookmark &&
+        !pendingImport
+      ) {
         event.preventDefault();
         searchInputRef.current?.focus();
+      }
+
+      if (
+        event.key === "n" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !isTyping &&
+        !modalMode &&
+        !deletingBookmark &&
+        !pendingImport
+      ) {
+        event.preventDefault();
+        setEditingBookmark(null);
+        setModalMode("create");
       }
 
       const searchInput = searchInputRef.current;
@@ -154,7 +206,11 @@ export function DashboardPage() {
         searchInput &&
         document.activeElement === searchInput
       ) {
-        searchInput.blur();
+        if (searchQuery) {
+          setSearchQuery("");
+        } else {
+          searchInput.blur();
+        }
       }
     };
 
@@ -162,7 +218,7 @@ export function DashboardPage() {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [deletingBookmark, modalMode, pendingImport, searchQuery]);
 
   const handleExport = async () => {
     if (!user) {
@@ -274,86 +330,118 @@ export function DashboardPage() {
     }
   };
 
-  return (
-    <main className="mx-auto min-h-screen w-full max-w-5xl p-6">
-      <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
-            Bookmarks
-          </h1>
-          <p className="text-sm text-zinc-400">{user?.email ?? "Signed in"}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            accept="application/json,.json"
-            className="hidden"
-            onChange={(event) => {
-              void handleImportFileChange(event);
-            }}
-            ref={importInputRef}
-            type="file"
-          />
-          <Button
-            className="gap-2"
-            disabled={isExporting || !user}
-            onClick={() => {
-              void handleExport();
-            }}
-            variant="outline"
-          >
-            <FileDown className="h-4 w-4" />
-            {isExporting ? "Exporting..." : "Export"}
-          </Button>
-          <Button
-            className="gap-2"
-            disabled={importMutation.isPending || !user}
-            onClick={() => {
-              importInputRef.current?.click();
-            }}
-            variant="outline"
-          >
-            <FileUp className="h-4 w-4" />
-            {importMutation.isPending ? "Importing..." : "Import"}
-          </Button>
-          {installPromptEvent ? (
-            <Button
-              className="gap-2"
-              onClick={async () => {
-                await installPromptEvent.prompt();
-                await installPromptEvent.userChoice;
-                setInstallPromptEvent(null);
-              }}
-              variant="secondary"
-            >
-              <Download className="h-4 w-4" />
-              Install App
-            </Button>
-          ) : null}
-          <Link
-            className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-blue-400 transition-colors hover:bg-blue-400/10 hover:text-blue-300"
-            to="/archive"
-          >
-            <Archive className="h-4 w-4" />
-            View archive
-          </Link>
-          <Button
-            className="gap-2 text-zinc-400 hover:text-white"
-            onClick={async () => {
-              await signOut();
-            }}
-            variant="ghost"
-          >
-            <LogOut className="h-4 w-4" />
-            Sign out
-          </Button>
-        </div>
-      </header>
+  const handleSaveBookmark = async (values: BookmarkFormValues) => {
+    try {
+      if (modalMode === "edit" && editingBookmark) {
+        await updateMutation.mutateAsync({
+          bookmarkId: editingBookmark.id,
+          data: {
+            url: values.url,
+            title: values.title,
+            tags: values.tags,
+          },
+        });
+        toast.success("Bookmark updated");
+      } else {
+        await createMutation.mutateAsync({
+          url: values.url,
+          title: values.title,
+          tags: values.tags,
+        });
+        toast.success("Bookmark saved");
+      }
+      setModalMode(null);
+      setEditingBookmark(null);
+    } catch (saveError) {
+      toast.error(
+        saveError instanceof Error
+          ? saveError.message
+          : "Failed to save bookmark",
+      );
+    }
+  };
 
-      <section className="mb-6 grid gap-4 sm:grid-cols-[1fr_auto]">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+  const handleArchive = async (bookmark: Bookmark) => {
+    try {
+      await archiveMutation.mutateAsync(bookmark.id);
+      toast.success("Bookmark archived", {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void unarchiveMutation
+              .mutateAsync(bookmark.id)
+              .then(() => toast.success("Bookmark restored"))
+              .catch(() => toast.error("Failed to restore bookmark"));
+          },
+        },
+      });
+    } catch {
+      toast.error("Failed to archive bookmark");
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingBookmark) {
+      return;
+    }
+
+    try {
+      await deleteMutation.mutateAsync(deletingBookmark.id);
+      toast.success("Bookmark deleted");
+      setDeletingBookmark(null);
+    } catch {
+      toast.error("Failed to delete bookmark");
+    }
+  };
+
+  return (
+    <main className="mx-auto min-h-screen w-full max-w-6xl p-4 sm:p-6">
+      <input
+        accept="application/json,.json"
+        className="hidden"
+        onChange={(event) => {
+          void handleImportFileChange(event);
+        }}
+        ref={importInputRef}
+        type="file"
+      />
+
+      <AppHeader
+        activeCount={data?.length}
+        activeTab="dashboard"
+        archivedCount={archivedData?.length}
+        canInstallApp={Boolean(installPromptEvent)}
+        isExporting={isExporting}
+        isImporting={importMutation.isPending}
+        onAddClick={() => {
+          setEditingBookmark(null);
+          setModalMode("create");
+        }}
+        onExport={() => {
+          void handleExport();
+        }}
+        onImportClick={() => {
+          importInputRef.current?.click();
+        }}
+        onInstallApp={async () => {
+          if (!installPromptEvent) {
+            return;
+          }
+          await installPromptEvent.prompt();
+          await installPromptEvent.userChoice;
+          setInstallPromptEvent(null);
+        }}
+        onSignOut={() => {
+          void signOut();
+        }}
+        userEmail={user?.email}
+      />
+
+      <section className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
           <Input
-            className="pl-9 bg-zinc-900/50 border-zinc-800 focus-visible:ring-blue-500/50"
+            className="border-zinc-800 bg-zinc-900/60 pl-9 pr-14 focus-visible:ring-blue-500/50"
             onChange={(event) => {
               setSearchQuery(event.target.value);
             }}
@@ -361,36 +449,93 @@ export function DashboardPage() {
             ref={searchInputRef}
             value={searchQuery}
           />
+          {searchQuery ? (
+            <button
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+              onClick={() => setSearchQuery("")}
+              type="button"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 sm:inline">
+              /
+            </kbd>
+          )}
         </div>
-        <div className="flex items-center gap-2 rounded-lg bg-zinc-900/50 p-1 ring-1 ring-zinc-800">
-          <Button
-            className="h-8 gap-2 rounded-md px-3 text-xs"
-            onClick={() => {
-              setSortMode("newest");
-              window.localStorage.setItem(SORT_PREFERENCE_KEY, "newest");
-            }}
-            variant={sortMode === "newest" ? "secondary" : "ghost"}
+
+        <div className="flex items-center justify-between gap-2 sm:justify-end">
+          <div className="flex items-center gap-1 rounded-lg bg-zinc-900/60 p-1 ring-1 ring-zinc-800">
+            <Button
+              className="h-8 gap-1.5 rounded-md px-2.5 text-xs"
+              onClick={() => {
+                setSortMode("newest");
+                window.localStorage.setItem(SORT_PREFERENCE_KEY, "newest");
+              }}
+              variant={sortMode === "newest" ? "secondary" : "ghost"}
+            >
+              <ArrowDownUp className="h-3 w-3 rotate-180" />
+              Newest
+            </Button>
+            <Button
+              className="h-8 gap-1.5 rounded-md px-2.5 text-xs"
+              onClick={() => {
+                setSortMode("oldest");
+                window.localStorage.setItem(SORT_PREFERENCE_KEY, "oldest");
+              }}
+              variant={sortMode === "oldest" ? "secondary" : "ghost"}
+            >
+              <ArrowDownUp className="h-3 w-3" />
+              Oldest
+            </Button>
+          </div>
+
+          <fieldset
+            aria-label="View mode"
+            className="flex items-center gap-1 rounded-lg border-0 bg-zinc-900/60 p-1 ring-1 ring-zinc-800"
           >
-            <ArrowDownUp className="h-3 w-3 rotate-180" />
-            Newest
-          </Button>
-          <Button
-            className="h-8 gap-2 rounded-md px-3 text-xs"
-            onClick={() => {
-              setSortMode("oldest");
-              window.localStorage.setItem(SORT_PREFERENCE_KEY, "oldest");
-            }}
-            variant={sortMode === "oldest" ? "secondary" : "ghost"}
-          >
-            <ArrowDownUp className="h-3 w-3" />
-            Oldest
-          </Button>
+            <button
+              aria-label="Grid view"
+              aria-pressed={viewMode === "grid"}
+              className={
+                viewMode === "grid"
+                  ? "inline-flex h-8 w-8 items-center justify-center rounded-md bg-zinc-800 text-white"
+                  : "inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
+              }
+              onClick={() => {
+                setViewMode("grid");
+                window.localStorage.setItem(VIEW_MODE_PREFERENCE_KEY, "grid");
+              }}
+              title="Card view"
+              type="button"
+            >
+              <LayoutGrid className="h-4 w-4" />
+            </button>
+            <button
+              aria-label="List view"
+              aria-pressed={viewMode === "list"}
+              className={
+                viewMode === "list"
+                  ? "inline-flex h-8 w-8 items-center justify-center rounded-md bg-zinc-800 text-white"
+                  : "inline-flex h-8 w-8 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-200"
+              }
+              onClick={() => {
+                setViewMode("list");
+                window.localStorage.setItem(VIEW_MODE_PREFERENCE_KEY, "list");
+              }}
+              title="Compact list view"
+              type="button"
+            >
+              <List className="h-4 w-4" />
+            </button>
+          </fieldset>
         </div>
       </section>
 
       {availableTags.length > 0 ? (
-        <section className="mb-6 flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 text-xs text-zinc-500">
+        <section className="mb-6 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 inline-flex items-center gap-1 text-xs text-zinc-500">
             <Tag className="h-3.5 w-3.5" />
             Tags:
           </span>
@@ -428,14 +573,26 @@ export function DashboardPage() {
       ) : null}
 
       {isLoading ? (
-        <section className="grid gap-3">
+        <section className="space-y-4">
           <LoadingSpinner label="Loading bookmarks..." />
-          {Array.from({ length: 4 }).map((_, index) => (
-            <div
-              className="h-32 animate-pulse rounded-xl border border-zinc-800 bg-zinc-900/50"
-              key={`bookmark-skeleton-${index}`}
-            />
-          ))}
+          <div
+            className={
+              viewMode === "list"
+                ? "space-y-2.5"
+                : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+            }
+          >
+            {Array.from({ length: 6 }).map((_, index) => (
+              <div
+                className={
+                  viewMode === "list"
+                    ? "h-14 animate-pulse rounded-xl border border-zinc-800 bg-zinc-900/50"
+                    : "h-40 animate-pulse rounded-xl border border-zinc-800 bg-zinc-900/50"
+                }
+                key={`bookmark-skeleton-${index}`}
+              />
+            ))}
+          </div>
         </section>
       ) : null}
 
@@ -459,7 +616,7 @@ export function DashboardPage() {
                   ]
                     .filter(Boolean)
                     .join(" in ")}`
-                : "Save links from the extension and they will appear here."
+                : "Press N or click Add link to save your first bookmark."
             }
             icon={BookmarkX}
             title="No bookmarks found"
@@ -467,41 +624,70 @@ export function DashboardPage() {
         </div>
       ) : null}
 
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {filteredBookmarks.map((bookmark) => (
-          <BookmarkCard
-            bookmark={bookmark}
-            key={bookmark.id}
-            onArchive={async (bookmarkId) => {
-              try {
-                await archiveMutation.mutateAsync(bookmarkId);
-                toast.success("Bookmark archived");
-              } catch {
-                toast.error("Failed to archive bookmark");
-              }
-            }}
-            onDelete={async (bookmarkId) => {
-              if (!window.confirm("Delete this bookmark permanently?")) {
-                return;
-              }
+      {!isLoading && !error && filteredBookmarks.length > 0 ? (
+        <section
+          className={
+            viewMode === "list"
+              ? "space-y-2"
+              : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          }
+        >
+          {filteredBookmarks.map((bookmark) => (
+            <BookmarkCard
+              bookmark={bookmark}
+              key={bookmark.id}
+              onDelete={(target) => setDeletingBookmark(target)}
+              onEdit={(target) => {
+                setEditingBookmark(target);
+                setModalMode("edit");
+              }}
+              onPrimaryAction={(target) => {
+                void handleArchive(target);
+              }}
+              onTagClick={(tag) => {
+                setSelectedTag((current) => (current === tag ? null : tag));
+              }}
+              primaryAction="archive"
+              selectedTag={activeTag}
+              viewMode={viewMode}
+            />
+          ))}
+        </section>
+      ) : null}
 
-              try {
-                await deleteMutation.mutateAsync(bookmarkId);
-                toast.success("Bookmark deleted");
-              } catch {
-                toast.error("Failed to delete bookmark");
-              }
-            }}
-            onTagClick={(tag) => {
-              setSelectedTag((current) => (current === tag ? null : tag));
-            }}
-            selectedTag={activeTag}
-          />
-        ))}
-      </section>
+      <BookmarkModal
+        availableTags={allTagNames}
+        initialBookmark={editingBookmark}
+        isSubmitting={createMutation.isPending || updateMutation.isPending}
+        mode={modalMode ?? "create"}
+        onClose={() => {
+          setModalMode(null);
+          setEditingBookmark(null);
+        }}
+        onSubmit={handleSaveBookmark}
+        open={modalMode !== null}
+      />
+
+      <ConfirmDialog
+        confirmLabel="Delete bookmark"
+        description={
+          deletingBookmark
+            ? `Permanently delete "${deletingBookmark.title}"? This action cannot be undone.`
+            : ""
+        }
+        isConfirming={deleteMutation.isPending}
+        onCancel={() => setDeletingBookmark(null)}
+        onConfirm={handleConfirmDelete}
+        open={deletingBookmark !== null}
+        title="Delete bookmark?"
+      />
 
       {pendingImport ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          role="dialog"
+        >
           <div className="w-full max-w-md space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl">
             <div>
               <h2 className="text-lg font-semibold text-white">
