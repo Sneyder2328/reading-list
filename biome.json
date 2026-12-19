@@ -8,8 +8,7 @@
   "formatter": {
     "enabled": true,
     "indentStyle": "space",
-    "indentWidth": 2,
-    "includes": ["**", "!.github/workflows/**"]
+    "indentWidth": 2
   },
   "css": {
     "parser": {
