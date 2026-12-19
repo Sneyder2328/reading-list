@@ -113,16 +113,16 @@ export async function getArchivedBookmarks(
   userId: string,
 ): Promise<Bookmark[]> {
   const bookmarksRef = collection(firebaseDb, BOOKMARKS_COLLECTION);
-  const bookmarksQuery = query(
-    bookmarksRef,
-    where("userId", "==", userId),
-    where("archivedAt", "!=", null),
-    orderBy("archivedAt", "desc"),
-  );
+  const bookmarksQuery = query(bookmarksRef, where("userId", "==", userId));
   const snapshot = await getDocs(bookmarksQuery);
-  return snapshot.docs.map((bookmarkDoc) =>
-    toBookmark(bookmarkDoc.id, bookmarkDoc.data()),
-  );
+  return snapshot.docs
+    .map((bookmarkDoc) => toBookmark(bookmarkDoc.id, bookmarkDoc.data()))
+    .filter((bookmark) => bookmark.archivedAt !== null)
+    .sort((a, b) => {
+      const first = a.archivedAt?.toMillis() ?? a.createdAt.toMillis();
+      const second = b.archivedAt?.toMillis() ?? b.createdAt.toMillis();
+      return second - first;
+    });
 }
 
 export async function getRecentBookmarks(
