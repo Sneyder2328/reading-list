@@ -1,7 +1,12 @@
-import { type Bookmark, getAllBookmarks } from "@reading-list/firebase";
+import {
+  type Bookmark,
+  getAllBookmarks,
+  type ImportBookmarkItem,
+} from "@reading-list/firebase";
 import { EmptyState, LoadingSpinner } from "@reading-list/ui";
 import { Link } from "@tanstack/react-router";
 import {
+  AlertTriangle,
   Archive,
   ArrowDownUp,
   BookmarkX,
@@ -21,7 +26,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useArchiveBookmark } from "@/hooks/useArchiveBookmark";
 import { useBookmarks } from "@/hooks/useBookmarks";
 import { useDeleteBookmark } from "@/hooks/useDeleteBookmark";
-import { useImportBookmarks } from "@/hooks/useImportBookmarks";
+import {
+  type ImportMode,
+  useImportBookmarks,
+} from "@/hooks/useImportBookmarks";
 import {
   downloadBackupFile,
   parseBookmarksImport,
@@ -32,6 +40,14 @@ import { BookmarkCard } from "@/pages/Dashboard/components";
 const SORT_PREFERENCE_KEY = "dashboard-sort-preference";
 
 type SortMode = "newest" | "oldest";
+
+interface PendingBackupImport {
+  fileName: string;
+  items: ImportBookmarkItem[];
+  activeCount: number;
+  archivedCount: number;
+  skippedInvalid: number;
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -55,6 +71,11 @@ export function DashboardPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [pendingImport, setPendingImport] =
+    useState<PendingBackupImport | null>(null);
+  const [activeImportMode, setActiveImportMode] = useState<ImportMode | null>(
+    null,
+  );
   const searchInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [installPromptEvent, setInstallPromptEvent] =
@@ -187,13 +208,50 @@ export function DashboardPage() {
         return;
       }
 
-      const result = await importMutation.mutateAsync(items);
-      const parts = [`Imported ${result.imported}`];
+      const archivedCount = items.filter(
+        (item) =>
+          typeof item.archivedAt === "number" &&
+          Number.isFinite(item.archivedAt),
+      ).length;
+
+      setPendingImport({
+        fileName: file.name,
+        items,
+        activeCount: items.length - archivedCount,
+        archivedCount,
+        skippedInvalid,
+      });
+    } catch (importError) {
+      toast.error(
+        importError instanceof Error
+          ? importError.message
+          : "Failed to parse backup file",
+      );
+    }
+  };
+
+  const handleConfirmImport = async (mode: ImportMode) => {
+    if (!pendingImport) {
+      return;
+    }
+
+    try {
+      setActiveImportMode(mode);
+      const result = await importMutation.mutateAsync({
+        items: pendingImport.items,
+        mode,
+      });
+      const parts: string[] = [];
+      if (mode === "replace") {
+        parts.push(`Replaced ${result.deleted} with ${result.imported}`);
+      } else {
+        parts.push(`Imported ${result.imported}`);
+      }
       if (result.skippedDuplicates > 0) {
         parts.push(`${result.skippedDuplicates} duplicates skipped`);
       }
-      if (skippedInvalid > 0) {
-        parts.push(`${skippedInvalid} invalid skipped`);
+      if (pendingImport.skippedInvalid > 0) {
+        parts.push(`${pendingImport.skippedInvalid} invalid skipped`);
       }
       if (result.failed > 0) {
         parts.push(`${result.failed} failed`);
@@ -204,12 +262,15 @@ export function DashboardPage() {
       } else {
         toast.success(parts.join(" · "));
       }
+      setPendingImport(null);
     } catch (importError) {
       toast.error(
         importError instanceof Error
           ? importError.message
           : "Failed to import backup file",
       );
+    } finally {
+      setActiveImportMode(null);
     }
   };
 
@@ -438,6 +499,88 @@ export function DashboardPage() {
           />
         ))}
       </section>
+
+      {pendingImport ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl">
+            <div>
+              <h2 className="text-lg font-semibold text-white">
+                Import Backup
+              </h2>
+              <p className="mt-1 truncate text-xs text-zinc-400">
+                {pendingImport.fileName}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 rounded-lg border border-zinc-800 bg-zinc-950/70 p-3 text-center">
+              <div>
+                <p className="text-[11px] text-zinc-400">Total</p>
+                <p className="text-base font-semibold text-white">
+                  {pendingImport.items.length}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-zinc-400">Active</p>
+                <p className="text-base font-semibold text-emerald-400">
+                  {pendingImport.activeCount}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-zinc-400">Archived</p>
+                <p className="text-base font-semibold text-zinc-300">
+                  {pendingImport.archivedCount}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Button
+                className="w-full"
+                disabled={importMutation.isPending}
+                onClick={() => {
+                  void handleConfirmImport("merge");
+                }}
+              >
+                {activeImportMode === "merge"
+                  ? "Adding new bookmarks..."
+                  : "Add new only (keep existing)"}
+              </Button>
+
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+                <p className="flex items-center gap-1.5 text-xs font-medium text-amber-300">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  Overwrite mode
+                </p>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Deletes all current bookmarks (active &amp; archived) and
+                  replaces them with this backup.
+                </p>
+                <Button
+                  className="mt-3 w-full bg-red-600 text-white hover:bg-red-500"
+                  disabled={importMutation.isPending}
+                  onClick={() => {
+                    void handleConfirmImport("replace");
+                  }}
+                >
+                  {activeImportMode === "replace"
+                    ? "Replacing all bookmarks..."
+                    : "Replace all bookmarks"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <Button
+                disabled={importMutation.isPending}
+                onClick={() => setPendingImport(null)}
+                variant="ghost"
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

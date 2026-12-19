@@ -41,3 +41,7 @@ export interface ImportBookmarksResult {
   importedNormalizedUrls: string[];
   importedChromeIds: string[];
 }
+
+export interface ReplaceBookmarksResult extends ImportBookmarksResult {
+  deleted: number;
+}

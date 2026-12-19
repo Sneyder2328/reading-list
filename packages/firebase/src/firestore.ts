@@ -20,6 +20,7 @@ import type {
   CreateBookmarkInput,
   ImportBookmarkItem,
   ImportBookmarksResult,
+  ReplaceBookmarksResult,
 } from "./types";
 import { normalizeBookmarkUrl } from "./url";
 
@@ -300,6 +301,40 @@ export async function importBookmarksBatch(
     failed,
     importedNormalizedUrls,
     importedChromeIds,
+  };
+}
+
+export async function replaceAllBookmarks(
+  userId: string,
+  items: ImportBookmarkItem[],
+): Promise<ReplaceBookmarksResult> {
+  const bookmarksRef = collection(firebaseDb, BOOKMARKS_COLLECTION);
+  const existingSnapshot = await getDocs(
+    query(bookmarksRef, where("userId", "==", userId)),
+  );
+
+  let deleted = 0;
+  for (
+    let start = 0;
+    start < existingSnapshot.docs.length;
+    start += FIRESTORE_BATCH_LIMIT
+  ) {
+    const chunk = existingSnapshot.docs.slice(
+      start,
+      start + FIRESTORE_BATCH_LIMIT,
+    );
+    const batch = writeBatch(firebaseDb);
+    for (const bookmarkDoc of chunk) {
+      batch.delete(bookmarkDoc.ref);
+    }
+    await batch.commit();
+    deleted += chunk.length;
+  }
+
+  const importResult = await importBookmarksBatch(userId, items);
+  return {
+    ...importResult,
+    deleted,
   };
 }
 

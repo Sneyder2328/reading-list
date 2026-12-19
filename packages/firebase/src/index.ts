@@ -22,6 +22,7 @@ export {
   getRecentBookmarks,
   importBookmarksBatch,
   isUrlSaved,
+  replaceAllBookmarks,
   toggleBookmark,
   unarchiveBookmark,
 } from "./firestore";
@@ -32,5 +33,6 @@ export type {
   CreateBookmarkInput,
   ImportBookmarkItem,
   ImportBookmarksResult,
+  ReplaceBookmarksResult,
 } from "./types";
 export { normalizeBookmarkUrl } from "./url";
