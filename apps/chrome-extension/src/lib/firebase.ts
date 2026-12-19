@@ -1,10 +1,13 @@
 export {
   archiveBookmark,
+  canonicalizeBookmarkUrl,
   createBookmark,
   deleteBookmark,
+  findBookmarkByUrl,
   firebaseApp,
   firebaseAuth,
   firebaseDb,
+  getAllBookmarks,
   getAllUserNormalizedUrls,
   getBookmarks,
   getRecentBookmarks,
@@ -14,5 +17,6 @@ export {
   isUrlSaved,
   normalizeBookmarkUrl,
   toggleBookmark,
+  unarchiveBookmark,
   updateBookmark,
 } from "@reading-list/firebase";

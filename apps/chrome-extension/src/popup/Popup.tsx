@@ -12,6 +12,7 @@ import {
   Loader2,
   LogOut,
   Plus,
+  RotateCcw,
   Search,
   Tag,
   Trash2,
@@ -36,6 +37,7 @@ interface PopupState {
   currentFavicon: string | null;
   isSupportedUrl: boolean;
   isSaved: boolean;
+  isArchived: boolean;
   currentBookmark: Bookmark | null;
   recent: Bookmark[];
 }
@@ -324,6 +326,30 @@ export function Popup() {
     }
   };
 
+  const handleRestoreCurrent = async () => {
+    if (!state?.currentBookmark) {
+      return;
+    }
+    try {
+      setSaving(true);
+      setError(null);
+      await sendMessage({
+        type: "UNARCHIVE_BOOKMARK",
+        bookmarkId: state.currentBookmark.id,
+      });
+      showToast("Restored to Reading List");
+      await loadState(true);
+    } catch (restoreError) {
+      setError(
+        restoreError instanceof Error
+          ? restoreError.message
+          : "Failed to restore bookmark",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleArchiveRecent = async (bookmark: Bookmark) => {
     try {
       setBusyItemId(bookmark.id);
@@ -526,15 +552,24 @@ export function Popup() {
                   <span
                     className={
                       state.isSaved
-                        ? "inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/25"
+                        ? state.isArchived
+                          ? "inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/25"
+                          : "inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/25"
                         : "inline-flex shrink-0 items-center rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-400"
                     }
                   >
                     {state.isSaved ? (
-                      <>
-                        <Check className="h-2.5 w-2.5" />
-                        Saved
-                      </>
+                      state.isArchived ? (
+                        <>
+                          <Archive className="h-2.5 w-2.5" />
+                          Archived
+                        </>
+                      ) : (
+                        <>
+                          <Check className="h-2.5 w-2.5" />
+                          Saved
+                        </>
+                      )
                     ) : (
                       "Not saved"
                     )}
@@ -545,57 +580,95 @@ export function Popup() {
               {state.isSupportedUrl ? (
                 <>
                   <div className="mt-3 flex items-center gap-2">
-                    <button
-                      className={
-                        state.isSaved
-                          ? "flex flex-1 items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800/80 px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
-                          : "flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-500 px-3 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 transition-colors hover:bg-blue-400 disabled:opacity-50"
-                      }
-                      disabled={saving}
-                      onClick={() => {
-                        void handleToggleSave();
-                      }}
-                      type="button"
-                    >
-                      {saving ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : state.isSaved ? (
-                        <BookmarkCheck className="h-4 w-4" />
-                      ) : (
-                        <BookmarkPlus className="h-4 w-4" />
-                      )}
-                      <span>
-                        {saving
-                          ? state.isSaved
-                            ? "Removing..."
-                            : "Saving..."
-                          : state.isSaved
-                            ? "Remove from Reading List"
-                            : "Save Page"}
-                      </span>
-                      {!saving && !state.isSaved ? (
-                        <kbd className="ml-1 rounded bg-blue-600/80 px-1.5 py-0.5 text-[10px] font-normal text-blue-100">
-                          Alt+Shift+S
-                        </kbd>
-                      ) : null}
-                    </button>
-
-                    {state.isSaved && state.currentBookmark ? (
-                      <button
-                        aria-label="Archive current page"
-                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800/80 text-zinc-300 transition-colors hover:bg-zinc-700 hover:text-white disabled:opacity-50"
-                        disabled={saving || busyItemId !== null}
-                        onClick={() => {
-                          if (state.currentBookmark) {
-                            void handleArchiveRecent(state.currentBookmark);
+                    {state.isSaved && state.isArchived ? (
+                      <>
+                        <button
+                          className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-500 px-3 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 transition-colors hover:bg-blue-400 disabled:opacity-50"
+                          disabled={saving}
+                          onClick={() => {
+                            void handleRestoreCurrent();
+                          }}
+                          type="button"
+                        >
+                          {saving ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <RotateCcw className="h-4 w-4" />
+                          )}
+                          <span>
+                            {saving
+                              ? "Restoring..."
+                              : "Restore to Reading List"}
+                          </span>
+                        </button>
+                        <button
+                          aria-label="Delete archived page"
+                          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800/80 text-zinc-300 transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400 disabled:opacity-50"
+                          disabled={saving}
+                          onClick={() => {
+                            void handleToggleSave();
+                          }}
+                          title="Remove from Reading List"
+                          type="button"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          className={
+                            state.isSaved
+                              ? "flex flex-1 items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800/80 px-3 py-2 text-xs font-semibold text-zinc-200 transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
+                              : "flex flex-1 items-center justify-center gap-2 rounded-lg bg-blue-500 px-3 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 transition-colors hover:bg-blue-400 disabled:opacity-50"
                           }
-                        }}
-                        title="Move to Archive"
-                        type="button"
-                      >
-                        <Archive className="h-4 w-4" />
-                      </button>
-                    ) : null}
+                          disabled={saving}
+                          onClick={() => {
+                            void handleToggleSave();
+                          }}
+                          type="button"
+                        >
+                          {saving ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : state.isSaved ? (
+                            <BookmarkCheck className="h-4 w-4" />
+                          ) : (
+                            <BookmarkPlus className="h-4 w-4" />
+                          )}
+                          <span>
+                            {saving
+                              ? state.isSaved
+                                ? "Removing..."
+                                : "Saving..."
+                              : state.isSaved
+                                ? "Remove from Reading List"
+                                : "Save Page"}
+                          </span>
+                          {!saving && !state.isSaved ? (
+                            <kbd className="ml-1 rounded bg-blue-600/80 px-1.5 py-0.5 text-[10px] font-normal text-blue-100">
+                              Alt+Shift+S
+                            </kbd>
+                          ) : null}
+                        </button>
+
+                        {state.isSaved && state.currentBookmark ? (
+                          <button
+                            aria-label="Archive current page"
+                            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-800/80 text-zinc-300 transition-colors hover:bg-zinc-700 hover:text-white disabled:opacity-50"
+                            disabled={saving || busyItemId !== null}
+                            onClick={() => {
+                              if (state.currentBookmark) {
+                                void handleArchiveRecent(state.currentBookmark);
+                              }
+                            }}
+                            title="Move to Archive"
+                            type="button"
+                          >
+                            <Archive className="h-4 w-4" />
+                          </button>
+                        ) : null}
+                      </>
+                    )}
                   </div>
 
                   <div className="mt-3 border-t border-zinc-800/80 pt-2.5">

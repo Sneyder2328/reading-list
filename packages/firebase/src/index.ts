@@ -16,6 +16,7 @@ export {
   createBookmark,
   deleteBookmark,
   deleteBookmarksBatch,
+  findBookmarkByUrl,
   getAllBookmarks,
   getAllUserNormalizedUrls,
   getArchivedBookmarks,
@@ -41,4 +42,4 @@ export type {
   ReplaceBookmarksResult,
   UpdateBookmarkInput,
 } from "./types";
-export { normalizeBookmarkUrl } from "./url";
+export { canonicalizeBookmarkUrl, normalizeBookmarkUrl } from "./url";

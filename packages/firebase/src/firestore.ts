@@ -23,7 +23,7 @@ import type {
   ReplaceBookmarksResult,
   UpdateBookmarkInput,
 } from "./types";
-import { normalizeBookmarkUrl } from "./url";
+import { canonicalizeBookmarkUrl, normalizeBookmarkUrl } from "./url";
 
 const BOOKMARKS_COLLECTION = "bookmarks";
 const FIRESTORE_BATCH_LIMIT = 450;
@@ -143,13 +143,31 @@ export async function getRecentBookmarks(
   );
 }
 
+export async function findBookmarkByUrl(
+  userId: string,
+  url: string,
+): Promise<Bookmark | null> {
+  const normalizedUrl = normalizeBookmarkUrl(url);
+  const exact = await getBookmarkByNormalizedUrl(userId, normalizedUrl);
+  if (exact) {
+    return exact;
+  }
+
+  const targetCanonical = canonicalizeBookmarkUrl(url);
+  const all = await getAllBookmarks(userId);
+  return (
+    all.find(
+      (bookmark) => canonicalizeBookmarkUrl(bookmark.url) === targetCanonical,
+    ) ?? null
+  );
+}
+
 export async function isUrlSaved(
   userId: string,
   url: string,
 ): Promise<boolean> {
-  const normalizedUrl = normalizeBookmarkUrl(url);
-  const bookmark = await getBookmarkByNormalizedUrl(userId, normalizedUrl);
-  return bookmark !== null && bookmark.archivedAt === null;
+  const bookmark = await findBookmarkByUrl(userId, url);
+  return bookmark !== null;
 }
 
 export async function createBookmark(
@@ -157,7 +175,7 @@ export async function createBookmark(
   data: CreateBookmarkInput,
 ): Promise<Bookmark> {
   const normalizedUrl = normalizeBookmarkUrl(data.url);
-  const existing = await getBookmarkByNormalizedUrl(userId, normalizedUrl);
+  const existing = await findBookmarkByUrl(userId, data.url);
   if (existing) {
     return existing;
   }
@@ -344,8 +362,7 @@ export async function toggleBookmark(
   url: string,
   data: Omit<CreateBookmarkInput, "url">,
 ): Promise<{ action: "saved" | "unsaved"; bookmark: Bookmark | null }> {
-  const normalizedUrl = normalizeBookmarkUrl(url);
-  const existing = await getBookmarkByNormalizedUrl(userId, normalizedUrl);
+  const existing = await findBookmarkByUrl(userId, url);
 
   if (!existing) {
     const bookmark = await createBookmark(userId, { ...data, url });

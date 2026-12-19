@@ -5,29 +5,32 @@ import {
 } from "@/lib/auth";
 import {
   archiveBookmark,
+  canonicalizeBookmarkUrl,
   deleteBookmark,
+  getAllBookmarks,
   getAllUserNormalizedUrls,
-  getBookmarks,
-  getRecentBookmarks,
   type ImportBookmarkItem,
   importBookmarksBatch,
   isUrlSaved,
-  normalizeBookmarkUrl,
   toggleBookmark,
+  unarchiveBookmark,
   updateBookmark,
 } from "@/lib/firebase";
 import "@/lib/env";
 
 const CONTEXT_MENU_ID = "reading-list-save-link";
 const WEB_APP_URL = "https://reading.sneyderangulo.com";
-const SAVED_URL_CACHE_KEY = "savedUrlCache";
-const SAVED_URL_CACHE_USER_ID_KEY = "savedUrlCacheUserId";
+const SAVED_URL_CACHE_KEY = "savedUrlCacheV2";
+const SAVED_URL_CACHE_USER_ID_KEY = "savedUrlCacheUserIdV2";
+const SAVED_URL_CACHE_UPDATED_AT_KEY = "savedUrlCacheUpdatedAtV2";
+const CACHE_TTL_MS = 5 * 60 * 1000;
 
 const savedUrlCache = new Set<string>();
 let cachedUserId: string | null = null;
+let cacheUpdatedAt = 0;
 
-function normalizeUrl(url: string): string {
-  return normalizeBookmarkUrl(url);
+function canonicalUrlKey(url: string): string {
+  return canonicalizeBookmarkUrl(url);
 }
 
 function getIconPath(isSaved: boolean): Record<string, string> {
@@ -68,9 +71,11 @@ async function flashBadge(
 }
 
 async function persistCache(userId: string): Promise<void> {
+  cacheUpdatedAt = Date.now();
   await chrome.storage.local.set({
     [SAVED_URL_CACHE_KEY]: Array.from(savedUrlCache),
     [SAVED_URL_CACHE_USER_ID_KEY]: userId,
+    [SAVED_URL_CACHE_UPDATED_AT_KEY]: cacheUpdatedAt,
   });
 }
 
@@ -78,13 +83,22 @@ async function restoreCache(userId: string): Promise<boolean> {
   const stored = await chrome.storage.local.get([
     SAVED_URL_CACHE_KEY,
     SAVED_URL_CACHE_USER_ID_KEY,
+    SAVED_URL_CACHE_UPDATED_AT_KEY,
   ]);
   const storedUserId = stored[SAVED_URL_CACHE_USER_ID_KEY] as
     | string
     | undefined;
   const cachedUrls = stored[SAVED_URL_CACHE_KEY] as string[] | undefined;
+  const updatedAt = stored[SAVED_URL_CACHE_UPDATED_AT_KEY] as
+    | number
+    | undefined;
 
-  if (storedUserId !== userId || !cachedUrls) {
+  if (
+    storedUserId !== userId ||
+    !cachedUrls ||
+    !updatedAt ||
+    Date.now() - updatedAt > CACHE_TTL_MS
+  ) {
     return false;
   }
 
@@ -93,21 +107,26 @@ async function restoreCache(userId: string): Promise<boolean> {
     savedUrlCache.add(url);
   }
   cachedUserId = userId;
+  cacheUpdatedAt = updatedAt;
   return true;
 }
 
 async function refreshCacheFromFirestore(userId: string): Promise<void> {
-  const bookmarks = await getBookmarks(userId);
+  const bookmarks = await getAllBookmarks(userId);
   savedUrlCache.clear();
   for (const bookmark of bookmarks) {
-    savedUrlCache.add(normalizeUrl(bookmark.url));
+    savedUrlCache.add(canonicalUrlKey(bookmark.url));
   }
   cachedUserId = userId;
   await persistCache(userId);
 }
 
 async function ensureCacheReady(userId: string): Promise<void> {
-  if (cachedUserId === userId && savedUrlCache.size > 0) {
+  if (
+    cachedUserId === userId &&
+    savedUrlCache.size > 0 &&
+    Date.now() - cacheUpdatedAt <= CACHE_TTL_MS
+  ) {
     return;
   }
 
@@ -128,19 +147,20 @@ async function checkIfUrlSaved(url?: string): Promise<boolean> {
   if (!user) {
     savedUrlCache.clear();
     cachedUserId = null;
+    cacheUpdatedAt = 0;
     return false;
   }
 
   await ensureCacheReady(user.uid);
 
-  const normalizedUrl = normalizeUrl(url);
-  if (savedUrlCache.has(normalizedUrl)) {
+  const key = canonicalUrlKey(url);
+  if (savedUrlCache.has(key)) {
     return true;
   }
 
-  const remoteValue = await isUrlSaved(user.uid, normalizedUrl);
+  const remoteValue = await isUrlSaved(user.uid, url);
   if (remoteValue) {
-    savedUrlCache.add(normalizedUrl);
+    savedUrlCache.add(key);
     await persistCache(user.uid);
   }
   return remoteValue;
@@ -173,13 +193,13 @@ async function toggleCurrentTabBookmark(tab: chrome.tabs.Tab, tags?: string[]) {
     favicon: tab.favIconUrl,
     tags,
   });
-  const normalizedUrl = normalizeUrl(tab.url);
+  const key = canonicalUrlKey(tab.url);
 
   await ensureCacheReady(user.uid);
   if (result.action === "saved") {
-    savedUrlCache.add(normalizedUrl);
+    savedUrlCache.add(key);
   } else {
-    savedUrlCache.delete(normalizedUrl);
+    savedUrlCache.delete(key);
   }
   await persistCache(user.uid);
 
@@ -251,25 +271,38 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           (currentUrl.startsWith("http://") ||
             currentUrl.startsWith("https://")),
       );
-      const saved = isSupportedUrl
-        ? await checkIfUrlSaved(currentUrl ?? undefined)
-        : false;
-      const recent = user ? await getRecentBookmarks(user.uid, 12) : [];
 
       let currentBookmark = null;
-      if (user && saved && currentUrl) {
-        const normalizedCurrent = normalizeUrl(currentUrl);
-        currentBookmark =
-          recent.find((item) => normalizeUrl(item.url) === normalizedCurrent) ??
-          null;
+      let recent: Awaited<ReturnType<typeof getAllBookmarks>> = [];
 
-        if (!currentBookmark) {
-          const allActive = await getBookmarks(user.uid);
+      if (user) {
+        const allBookmarks = await getAllBookmarks(user.uid);
+        savedUrlCache.clear();
+        for (const bookmark of allBookmarks) {
+          savedUrlCache.add(canonicalUrlKey(bookmark.url));
+        }
+        cachedUserId = user.uid;
+        await persistCache(user.uid);
+
+        recent = allBookmarks
+          .filter((bookmark) => bookmark.archivedAt === null)
+          .slice(0, 12);
+
+        if (isSupportedUrl && currentUrl) {
+          const currentKey = canonicalUrlKey(currentUrl);
           currentBookmark =
-            allActive.find(
-              (item) => normalizeUrl(item.url) === normalizedCurrent,
+            allBookmarks.find(
+              (bookmark) => canonicalUrlKey(bookmark.url) === currentKey,
             ) ?? null;
         }
+      }
+
+      const saved = currentBookmark !== null;
+      const isArchived =
+        currentBookmark !== null && currentBookmark.archivedAt !== null;
+
+      if (tab?.id && isSupportedUrl) {
+        await updateIcon(tab.id, saved);
       }
 
       return {
@@ -282,6 +315,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           currentTabId: tab?.id ?? null,
           isSupportedUrl,
           isSaved: saved,
+          isArchived,
           currentBookmark,
           recent,
         },
@@ -335,6 +369,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       return { ok: true };
     }
 
+    if (message.type === "UNARCHIVE_BOOKMARK") {
+      await unarchiveBookmark(message.bookmarkId as string);
+      const user = await getStoredUser();
+      if (user) {
+        await refreshCacheFromFirestore(user.uid);
+      }
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      if (tab?.id) {
+        await updateIconForTab(tab.id, tab.url);
+      }
+      return { ok: true };
+    }
+
     if (message.type === "UPDATE_BOOKMARK_TAGS") {
       const { bookmarkId, tags } = message as {
         bookmarkId?: unknown;
@@ -369,9 +419,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       await signOutFromExtension();
       savedUrlCache.clear();
       cachedUserId = null;
+      cacheUpdatedAt = 0;
       await chrome.storage.local.remove([
         SAVED_URL_CACHE_KEY,
         SAVED_URL_CACHE_USER_ID_KEY,
+        SAVED_URL_CACHE_UPDATED_AT_KEY,
       ]);
       return { ok: true };
     }
@@ -409,7 +461,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (result.importedNormalizedUrls.length > 0) {
         await ensureCacheReady(user.uid);
         for (const normalizedUrl of result.importedNormalizedUrls) {
-          savedUrlCache.add(normalizedUrl);
+          savedUrlCache.add(canonicalUrlKey(normalizedUrl));
         }
         await persistCache(user.uid);
       }
