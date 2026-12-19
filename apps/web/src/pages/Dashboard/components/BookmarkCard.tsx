@@ -1,6 +1,7 @@
 import type { Bookmark } from "@reading-list/firebase";
 import {
   Archive,
+  Check,
   Copy,
   ExternalLink,
   Globe,
@@ -26,6 +27,9 @@ interface BookmarkCardProps {
   viewMode?: BookmarkViewMode;
   selectedTag?: string | null;
   primaryAction?: "archive" | "restore";
+  selectable?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (bookmark: Bookmark, shiftKey: boolean) => void;
   onPrimaryAction: (bookmark: Bookmark) => void;
   onEdit?: (bookmark: Bookmark) => void;
   onDelete: (bookmark: Bookmark) => void;
@@ -61,11 +65,44 @@ function BookmarkFavicon({
   );
 }
 
+function SelectionCheckbox({
+  selected,
+  title,
+  onToggle,
+}: {
+  selected: boolean;
+  title: string;
+  onToggle: (shiftKey: boolean) => void;
+}) {
+  return (
+    <button
+      aria-label={`Select ${title}`}
+      aria-pressed={selected}
+      className={cn(
+        "flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border transition-colors",
+        selected
+          ? "border-blue-500 bg-blue-500 text-white"
+          : "border-zinc-600 bg-zinc-950/70 text-transparent hover:border-zinc-400",
+      )}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle(event.shiftKey);
+      }}
+      type="button"
+    >
+      <Check className="h-3 w-3 stroke-[3]" />
+    </button>
+  );
+}
+
 export function BookmarkCard({
   bookmark,
   viewMode = "grid",
   selectedTag,
   primaryAction = "archive",
+  selectable = false,
+  selected = false,
+  onToggleSelect,
   onPrimaryAction,
   onEdit,
   onDelete,
@@ -85,8 +122,22 @@ export function BookmarkCard({
 
   if (viewMode === "list") {
     return (
-      <article className="group flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-3.5 py-2.5 transition-all hover:border-zinc-700 hover:bg-zinc-900">
+      <article
+        className={cn(
+          "group flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-all",
+          selected
+            ? "border-blue-500/60 bg-blue-500/[0.07] ring-1 ring-blue-500/30"
+            : "border-zinc-800/80 bg-zinc-900/60 hover:border-zinc-700 hover:bg-zinc-900",
+        )}
+      >
         <div className="flex min-w-0 flex-1 items-center gap-3">
+          {selectable && onToggleSelect ? (
+            <SelectionCheckbox
+              onToggle={(shiftKey) => onToggleSelect(bookmark, shiftKey)}
+              selected={selected}
+              title={bookmark.title}
+            />
+          ) : null}
           <BookmarkFavicon
             storedFavicon={bookmark.favicon}
             url={bookmark.url}
@@ -196,10 +247,24 @@ export function BookmarkCard({
   }
 
   return (
-    <Card className="group flex flex-col justify-between overflow-hidden transition-all hover:border-zinc-700 hover:bg-zinc-900 hover:shadow-lg hover:shadow-black/20">
+    <Card
+      className={cn(
+        "group flex flex-col justify-between overflow-hidden transition-all",
+        selected
+          ? "border-blue-500/60 bg-blue-500/[0.07] ring-1 ring-blue-500/30"
+          : "hover:border-zinc-700 hover:bg-zinc-900 hover:shadow-lg hover:shadow-black/20",
+      )}
+    >
       <div className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
           <div className="flex min-w-0 items-center gap-2">
+            {selectable && onToggleSelect ? (
+              <SelectionCheckbox
+                onToggle={(shiftKey) => onToggleSelect(bookmark, shiftKey)}
+                selected={selected}
+                title={bookmark.title}
+              />
+            ) : null}
             <BookmarkFavicon
               storedFavicon={bookmark.favicon}
               url={bookmark.url}

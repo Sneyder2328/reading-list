@@ -3,10 +3,13 @@ import { EmptyState, LoadingSpinner } from "@reading-list/ui";
 import {
   ArchiveRestore,
   ArrowDownUp,
+  CheckSquare,
   LayoutGrid,
   List,
+  RotateCcw,
   Search,
   Tag,
+  Trash2,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -17,14 +20,13 @@ import {
   type BookmarkFormValues,
   BookmarkModal,
 } from "@/components/BookmarkModal";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import { useArchiveBookmark } from "@/hooks/useArchiveBookmark";
+import { useArchiveBulkActions } from "@/hooks/useArchiveBulkActions";
 import { useArchivedBookmarks } from "@/hooks/useArchivedBookmarks";
 import { useBookmarks } from "@/hooks/useBookmarks";
-import { useDeleteBookmark } from "@/hooks/useDeleteBookmark";
 import { useUnarchiveBookmark } from "@/hooks/useUnarchiveBookmark";
 import { useUpdateBookmark } from "@/hooks/useUpdateBookmark";
 import { BookmarkCard } from "@/pages/Dashboard/components";
@@ -51,8 +53,9 @@ export function ArchivePage() {
   const { data: activeData } = useBookmarks();
   const unarchiveMutation = useUnarchiveBookmark();
   const archiveMutation = useArchiveBookmark();
-  const deleteMutation = useDeleteBookmark();
   const updateMutation = useUpdateBookmark();
+  const { bulkArchive, bulkDelete, bulkRestore, restoreDeleted } =
+    useArchiveBulkActions();
   const { signOut, user } = useAuth();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -60,9 +63,8 @@ export function ArchivePage() {
   const [sortMode, setSortMode] = useState<SortMode>("newest");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null);
-  const [deletingBookmark, setDeletingBookmark] = useState<Bookmark | null>(
-    null,
-  );
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const lastSelectedIdRef = useRef<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const [viewMode, setViewMode] = useState<BookmarkViewMode>(() => {
@@ -118,7 +120,16 @@ export function ArchivePage() {
     [filteredBookmarks, visibleCount],
   );
 
+  const selectedBookmarks = useMemo(() => {
+    if (selectedIds.size === 0) {
+      return [];
+    }
+    return (data ?? []).filter((bookmark) => selectedIds.has(bookmark.id));
+  }, [data, selectedIds]);
+
+  const selectedCount = selectedBookmarks.length;
   const hasMore = visibleBookmarks.length < filteredBookmarks.length;
+  const isBulkBusy = bulkDelete.isPending || bulkRestore.isPending;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -128,38 +139,103 @@ export function ArchivePage() {
         activeElementTag === "textarea" ||
         document.activeElement?.getAttribute("contenteditable") === "true";
 
-      if (
-        event.key === "/" &&
-        !isTyping &&
-        !editingBookmark &&
-        !deletingBookmark
-      ) {
+      if (event.key === "/" && !isTyping && !editingBookmark) {
         event.preventDefault();
         searchInputRef.current?.focus();
       }
 
       const searchInput = searchInputRef.current;
-      if (
-        event.key === "Escape" &&
-        searchInput &&
-        document.activeElement === searchInput
-      ) {
-        if (searchQuery) {
-          setSearchQuery("");
-        } else {
-          searchInput.blur();
+      if (event.key === "Escape") {
+        if (searchInput && document.activeElement === searchInput) {
+          if (searchQuery) {
+            setSearchQuery("");
+          } else {
+            searchInput.blur();
+          }
+        } else if (!editingBookmark && selectedCount > 0) {
+          setSelectedIds(new Set());
+          lastSelectedIdRef.current = null;
         }
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deletingBookmark, editingBookmark, searchQuery]);
+  }, [editingBookmark, searchQuery, selectedCount]);
 
-  const handleRestore = async (bookmark: Bookmark) => {
+  const handleToggleSelect = (bookmark: Bookmark, shiftKey: boolean) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      const shouldSelect = !previous.has(bookmark.id);
+
+      if (shiftKey && lastSelectedIdRef.current) {
+        const lastIndex = visibleBookmarks.findIndex(
+          (item) => item.id === lastSelectedIdRef.current,
+        );
+        const currentIndex = visibleBookmarks.findIndex(
+          (item) => item.id === bookmark.id,
+        );
+
+        if (lastIndex !== -1 && currentIndex !== -1) {
+          const [start, end] =
+            lastIndex < currentIndex
+              ? [lastIndex, currentIndex]
+              : [currentIndex, lastIndex];
+          for (let index = start; index <= end; index += 1) {
+            const id = visibleBookmarks[index].id;
+            if (shouldSelect) {
+              next.add(id);
+            } else {
+              next.delete(id);
+            }
+          }
+          lastSelectedIdRef.current = bookmark.id;
+          return next;
+        }
+      }
+
+      if (shouldSelect) {
+        next.add(bookmark.id);
+      } else {
+        next.delete(bookmark.id);
+      }
+      lastSelectedIdRef.current = bookmark.id;
+      return next;
+    });
+  };
+
+  const handleSelectVisible = () => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      for (const bookmark of visibleBookmarks) {
+        next.add(bookmark.id);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedIds(new Set(filteredBookmarks.map((bookmark) => bookmark.id)));
+  };
+
+  const handleClearSelection = () => {
+    setSelectedIds(new Set());
+    lastSelectedIdRef.current = null;
+  };
+
+  const handleRestoreSingle = async (bookmark: Bookmark) => {
     try {
       await unarchiveMutation.mutateAsync(bookmark.id);
+      setSelectedIds((previous) => {
+        if (!previous.has(bookmark.id)) {
+          return previous;
+        }
+        const next = new Set(previous);
+        next.delete(bookmark.id);
+        return next;
+      });
       toast.success("Bookmark restored", {
+        duration: 6000,
         action: {
           label: "Undo",
           onClick: () => {
@@ -172,6 +248,112 @@ export function ArchivePage() {
       });
     } catch {
       toast.error("Failed to restore bookmark");
+    }
+  };
+
+  const handleDeleteSingle = async (bookmark: Bookmark) => {
+    try {
+      await bulkDelete.mutateAsync([bookmark.id]);
+      setSelectedIds((previous) => {
+        if (!previous.has(bookmark.id)) {
+          return previous;
+        }
+        const next = new Set(previous);
+        next.delete(bookmark.id);
+        return next;
+      });
+      toast.success("Bookmark deleted", {
+        duration: 6000,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void restoreDeleted
+              .mutateAsync([bookmark])
+              .then(() => toast.success("Bookmark restored to archive"))
+              .catch(() => toast.error("Failed to undo deletion"));
+          },
+        },
+      });
+    } catch {
+      toast.error("Failed to delete bookmark");
+    }
+  };
+
+  const handleBulkRestore = async () => {
+    if (selectedBookmarks.length === 0) {
+      return;
+    }
+
+    const targets = [...selectedBookmarks];
+    const targetIds = targets.map((bookmark) => bookmark.id);
+
+    try {
+      await bulkRestore.mutateAsync(targetIds);
+      handleClearSelection();
+      toast.success(
+        `Restored ${targets.length} ${
+          targets.length === 1 ? "bookmark" : "bookmarks"
+        }`,
+        {
+          duration: 6000,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void bulkArchive
+                .mutateAsync(targetIds)
+                .then(() =>
+                  toast.success(
+                    `Moved ${targets.length} ${
+                      targets.length === 1 ? "bookmark" : "bookmarks"
+                    } back to archive`,
+                  ),
+                )
+                .catch(() => toast.error("Failed to undo restore"));
+            },
+          },
+        },
+      );
+    } catch {
+      toast.error("Failed to restore selected bookmarks");
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedBookmarks.length === 0) {
+      return;
+    }
+
+    const targets = [...selectedBookmarks];
+    const targetIds = targets.map((bookmark) => bookmark.id);
+
+    try {
+      await bulkDelete.mutateAsync(targetIds);
+      handleClearSelection();
+      toast.success(
+        `Deleted ${targets.length} ${
+          targets.length === 1 ? "bookmark" : "bookmarks"
+        }`,
+        {
+          duration: 6000,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void restoreDeleted
+                .mutateAsync(targets)
+                .then(() =>
+                  toast.success(
+                    `Restored ${targets.length} deleted ${
+                      targets.length === 1 ? "bookmark" : "bookmarks"
+                    }`,
+                  ),
+                )
+                .catch(() => toast.error("Failed to undo deletion"));
+            },
+          },
+        },
+      );
+    } catch {
+      toast.error("Failed to delete selected bookmarks");
     }
   };
 
@@ -197,20 +379,6 @@ export function ArchivePage() {
           ? saveError.message
           : "Failed to update bookmark",
       );
-    }
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!deletingBookmark) {
-      return;
-    }
-
-    try {
-      await deleteMutation.mutateAsync(deletingBookmark.id);
-      toast.success("Bookmark deleted permanently");
-      setDeletingBookmark(null);
-    } catch {
-      toast.error("Failed to delete bookmark");
     }
   };
 
@@ -327,7 +495,7 @@ export function ArchivePage() {
       </section>
 
       {availableTags.length > 0 ? (
-        <section className="mb-6 flex flex-wrap items-center gap-1.5">
+        <section className="mb-5 flex flex-wrap items-center gap-1.5">
           <span className="mr-1 inline-flex items-center gap-1 text-xs text-zinc-500">
             <Tag className="h-3.5 w-3.5" />
             Tags:
@@ -367,6 +535,89 @@ export function ArchivePage() {
             );
           })}
         </section>
+      ) : null}
+
+      {!isLoading && !error && filteredBookmarks.length > 0 ? (
+        selectedCount > 0 ? (
+          <section className="sticky top-3 z-30 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-500/40 bg-zinc-900/95 px-4 py-2.5 shadow-xl backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-white">
+                {selectedCount} selected
+              </span>
+              {selectedCount < visibleBookmarks.length ? (
+                <button
+                  className="text-blue-400 hover:text-blue-300 hover:underline"
+                  disabled={isBulkBusy}
+                  onClick={handleSelectVisible}
+                  type="button"
+                >
+                  Select visible ({visibleBookmarks.length})
+                </button>
+              ) : null}
+              {selectedCount < filteredBookmarks.length ? (
+                <button
+                  className="text-blue-400 hover:text-blue-300 hover:underline"
+                  disabled={isBulkBusy}
+                  onClick={handleSelectAllFiltered}
+                  type="button"
+                >
+                  Select all matching ({filteredBookmarks.length})
+                </button>
+              ) : null}
+              <button
+                className="text-zinc-400 hover:text-zinc-200 hover:underline"
+                disabled={isBulkBusy}
+                onClick={handleClearSelection}
+                type="button"
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                className="h-8 gap-1.5 px-3 text-xs"
+                disabled={isBulkBusy}
+                onClick={() => {
+                  void handleBulkRestore();
+                }}
+                variant="secondary"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {bulkRestore.isPending
+                  ? "Restoring..."
+                  : `Restore (${selectedCount})`}
+              </Button>
+              <Button
+                className="h-8 gap-1.5 px-3 text-xs"
+                disabled={isBulkBusy}
+                onClick={() => {
+                  void handleBulkDelete();
+                }}
+                variant="danger"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {bulkDelete.isPending
+                  ? "Deleting..."
+                  : `Delete (${selectedCount})`}
+              </Button>
+            </div>
+          </section>
+        ) : (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+            <span>
+              Tip: click checkboxes (or Shift+click) to select multiple items.
+            </span>
+            <button
+              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-zinc-400 transition-colors hover:bg-zinc-900 hover:text-zinc-200"
+              onClick={handleSelectVisible}
+              type="button"
+            >
+              <CheckSquare className="h-3.5 w-3.5" />
+              Select visible ({visibleBookmarks.length})
+            </button>
+          </div>
+        )
       ) : null}
 
       {isLoading ? (
@@ -434,16 +685,21 @@ export function ArchivePage() {
               <BookmarkCard
                 bookmark={bookmark}
                 key={bookmark.id}
-                onDelete={(target) => setDeletingBookmark(target)}
+                onDelete={(target) => {
+                  void handleDeleteSingle(target);
+                }}
                 onEdit={(target) => setEditingBookmark(target)}
                 onPrimaryAction={(target) => {
-                  void handleRestore(target);
+                  void handleRestoreSingle(target);
                 }}
                 onTagClick={(tag) => {
                   setSelectedTag((current) => (current === tag ? null : tag));
                   setVisibleCount(PAGE_SIZE);
                 }}
+                onToggleSelect={handleToggleSelect}
                 primaryAction="restore"
+                selectable
+                selected={selectedIds.has(bookmark.id)}
                 selectedTag={activeTag}
                 viewMode={viewMode}
               />
@@ -480,20 +736,6 @@ export function ArchivePage() {
         onClose={() => setEditingBookmark(null)}
         onSubmit={handleUpdateBookmark}
         open={editingBookmark !== null}
-      />
-
-      <ConfirmDialog
-        confirmLabel="Delete permanently"
-        description={
-          deletingBookmark
-            ? `Permanently delete "${deletingBookmark.title}"? This action cannot be undone.`
-            : ""
-        }
-        isConfirming={deleteMutation.isPending}
-        onCancel={() => setDeletingBookmark(null)}
-        onConfirm={handleConfirmDelete}
-        open={deletingBookmark !== null}
-        title="Delete archived bookmark?"
       />
     </main>
   );

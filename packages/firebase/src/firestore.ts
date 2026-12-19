@@ -411,6 +411,90 @@ export async function deleteBookmark(bookmarkId: string): Promise<void> {
   await deleteDoc(doc(firebaseDb, BOOKMARKS_COLLECTION, bookmarkId));
 }
 
+export async function deleteBookmarksBatch(
+  bookmarkIds: string[],
+): Promise<void> {
+  for (
+    let start = 0;
+    start < bookmarkIds.length;
+    start += FIRESTORE_BATCH_LIMIT
+  ) {
+    const chunk = bookmarkIds.slice(start, start + FIRESTORE_BATCH_LIMIT);
+    const batch = writeBatch(firebaseDb);
+    for (const bookmarkId of chunk) {
+      batch.delete(doc(firebaseDb, BOOKMARKS_COLLECTION, bookmarkId));
+    }
+    await batch.commit();
+  }
+}
+
+export async function unarchiveBookmarksBatch(
+  bookmarkIds: string[],
+): Promise<void> {
+  for (
+    let start = 0;
+    start < bookmarkIds.length;
+    start += FIRESTORE_BATCH_LIMIT
+  ) {
+    const chunk = bookmarkIds.slice(start, start + FIRESTORE_BATCH_LIMIT);
+    const batch = writeBatch(firebaseDb);
+    for (const bookmarkId of chunk) {
+      batch.update(doc(firebaseDb, BOOKMARKS_COLLECTION, bookmarkId), {
+        archivedAt: null,
+      });
+    }
+    await batch.commit();
+  }
+}
+
+export async function archiveBookmarksBatch(
+  bookmarkIds: string[],
+): Promise<void> {
+  const archivedAt = Timestamp.now();
+  for (
+    let start = 0;
+    start < bookmarkIds.length;
+    start += FIRESTORE_BATCH_LIMIT
+  ) {
+    const chunk = bookmarkIds.slice(start, start + FIRESTORE_BATCH_LIMIT);
+    const batch = writeBatch(firebaseDb);
+    for (const bookmarkId of chunk) {
+      batch.update(doc(firebaseDb, BOOKMARKS_COLLECTION, bookmarkId), {
+        archivedAt,
+      });
+    }
+    await batch.commit();
+  }
+}
+
+export async function restoreDeletedBookmarksBatch(
+  bookmarks: Bookmark[],
+): Promise<void> {
+  for (
+    let start = 0;
+    start < bookmarks.length;
+    start += FIRESTORE_BATCH_LIMIT
+  ) {
+    const chunk = bookmarks.slice(start, start + FIRESTORE_BATCH_LIMIT);
+    const batch = writeBatch(firebaseDb);
+    for (const bookmark of chunk) {
+      batch.set(doc(firebaseDb, BOOKMARKS_COLLECTION, bookmark.id), {
+        userId: bookmark.userId,
+        url: bookmark.url,
+        normalizedUrl:
+          bookmark.normalizedUrl || normalizeBookmarkUrl(bookmark.url),
+        title: bookmark.title,
+        favicon: bookmark.favicon ?? null,
+        description: bookmark.description ?? null,
+        tags: normalizeTags(bookmark.tags) ?? [],
+        createdAt: bookmark.createdAt,
+        archivedAt: bookmark.archivedAt ?? null,
+      });
+    }
+    await batch.commit();
+  }
+}
+
 export async function getBookmarkById(
   bookmarkId: string,
 ): Promise<Bookmark | null> {

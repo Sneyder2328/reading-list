@@ -12,8 +12,10 @@ export { getFirebaseConfig } from "./config";
 
 export {
   archiveBookmark,
+  archiveBookmarksBatch,
   createBookmark,
   deleteBookmark,
+  deleteBookmarksBatch,
   getAllBookmarks,
   getAllUserNormalizedUrls,
   getArchivedBookmarks,
@@ -23,8 +25,10 @@ export {
   importBookmarksBatch,
   isUrlSaved,
   replaceAllBookmarks,
+  restoreDeletedBookmarksBatch,
   toggleBookmark,
   unarchiveBookmark,
+  unarchiveBookmarksBatch,
   updateBookmark,
 } from "./firestore";
 
