@@ -4,6 +4,7 @@ import {
   signOut as signOutFromExtension,
 } from "@/lib/auth";
 import {
+  archiveBookmark,
   deleteBookmark,
   getAllUserNormalizedUrls,
   getBookmarks,
@@ -13,6 +14,7 @@ import {
   isUrlSaved,
   normalizeBookmarkUrl,
   toggleBookmark,
+  updateBookmark,
 } from "@/lib/firebase";
 import "@/lib/env";
 
@@ -49,6 +51,18 @@ async function updateIcon(tabId: number, isSaved: boolean): Promise<void> {
     tabId,
     path: getIconPath(isSaved),
   });
+}
+
+async function flashBadge(
+  tabId: number,
+  text: string,
+  color: string,
+): Promise<void> {
+  await chrome.action.setBadgeBackgroundColor({ tabId, color });
+  await chrome.action.setBadgeText({ tabId, text });
+  setTimeout(() => {
+    void chrome.action.setBadgeText({ tabId, text: "" });
+  }, 1800);
 }
 
 async function persistCache(userId: string): Promise<void> {
@@ -140,6 +154,13 @@ async function toggleCurrentTabBookmark(tab: chrome.tabs.Tab, tags?: string[]) {
     return { ok: false, error: "No active tab URL available" } as const;
   }
 
+  if (!tab.url.startsWith("http://") && !tab.url.startsWith("https://")) {
+    return {
+      ok: false,
+      error: "Only HTTP and HTTPS pages can be saved",
+    } as const;
+  }
+
   const user = await getStoredUser();
   if (!user) {
     return { ok: false, error: "Please sign in first" } as const;
@@ -161,6 +182,11 @@ async function toggleCurrentTabBookmark(tab: chrome.tabs.Tab, tags?: string[]) {
   await persistCache(user.uid);
 
   await updateIcon(tab.id, result.action === "saved");
+  await flashBadge(
+    tab.id,
+    result.action === "saved" ? "✓" : "−",
+    result.action === "saved" ? "#10b981" : "#52525b",
+  );
   return { ok: true, result } as const;
 }
 
@@ -195,6 +221,20 @@ chrome.action.onClicked.addListener(async (tab) => {
   await toggleCurrentTabBookmark(tab);
 });
 
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== "toggle-save-current-tab") {
+    return;
+  }
+
+  const [tab] = await chrome.tabs.query({
+    active: true,
+    currentWindow: true,
+  });
+  if (tab) {
+    await toggleCurrentTabBookmark(tab);
+  }
+});
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   const run = async () => {
     if (message.type === "GET_POPUP_STATE") {
@@ -203,15 +243,44 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         currentWindow: true,
       });
       const user = await getStoredUser();
-      const saved = await checkIfUrlSaved(tab?.url);
-      const recent = user ? await getRecentBookmarks(user.uid, 10) : [];
+      const currentUrl = tab?.url ?? null;
+      const isSupportedUrl = Boolean(
+        currentUrl &&
+          (currentUrl.startsWith("http://") ||
+            currentUrl.startsWith("https://")),
+      );
+      const saved = isSupportedUrl
+        ? await checkIfUrlSaved(currentUrl ?? undefined)
+        : false;
+      const recent = user ? await getRecentBookmarks(user.uid, 12) : [];
+
+      let currentBookmark = null;
+      if (user && saved && currentUrl) {
+        const normalizedCurrent = normalizeUrl(currentUrl);
+        currentBookmark =
+          recent.find((item) => normalizeUrl(item.url) === normalizedCurrent) ??
+          null;
+
+        if (!currentBookmark) {
+          const allActive = await getBookmarks(user.uid);
+          currentBookmark =
+            allActive.find(
+              (item) => normalizeUrl(item.url) === normalizedCurrent,
+            ) ?? null;
+        }
+      }
+
       return {
         ok: true,
         payload: {
           user,
-          currentUrl: tab?.url ?? null,
+          currentUrl,
+          currentTitle: tab?.title ?? null,
+          currentFavicon: tab?.favIconUrl ?? null,
           currentTabId: tab?.id ?? null,
+          isSupportedUrl,
           isSaved: saved,
+          currentBookmark,
           recent,
         },
       };
@@ -238,6 +307,44 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       if (user) {
         await refreshCacheFromFirestore(user.uid);
       }
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      if (tab?.id) {
+        await updateIconForTab(tab.id, tab.url);
+      }
+      return { ok: true };
+    }
+
+    if (message.type === "ARCHIVE_BOOKMARK") {
+      await archiveBookmark(message.bookmarkId as string);
+      const user = await getStoredUser();
+      if (user) {
+        await refreshCacheFromFirestore(user.uid);
+      }
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
+      if (tab?.id) {
+        await updateIconForTab(tab.id, tab.url);
+      }
+      return { ok: true };
+    }
+
+    if (message.type === "UPDATE_BOOKMARK_TAGS") {
+      const { bookmarkId, tags } = message as {
+        bookmarkId?: unknown;
+        tags?: unknown;
+      };
+      if (typeof bookmarkId !== "string" || !Array.isArray(tags)) {
+        return { ok: false, error: "Invalid bookmarkId or tags payload" };
+      }
+      const cleanTags = tags.filter(
+        (tag): tag is string => typeof tag === "string",
+      );
+      await updateBookmark(bookmarkId, { tags: cleanTags });
       return { ok: true };
     }
 

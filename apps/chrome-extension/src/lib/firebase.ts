@@ -14,4 +14,5 @@ export {
   isUrlSaved,
   normalizeBookmarkUrl,
   toggleBookmark,
+  updateBookmark,
 } from "@reading-list/firebase";

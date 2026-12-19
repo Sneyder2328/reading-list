@@ -16,6 +16,7 @@
     "@reading-list/firebase": "workspace:*",
     "@reading-list/ui": "workspace:*",
     "firebase": "latest",
+    "lucide-react": "^1.94.0",
     "react": "latest",
     "react-dom": "latest",
     "zod": "latest"
